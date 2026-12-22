@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>PLOUF ! — Simulateur de Toilettes FLIP</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Top HUD -->
+    <header class="hud-top">
+      <div class="brand">
+        <span class="brand-icon">🚽</span>
+        <div class="brand-text">
+          <h1>PLOUF !</h1>
+          <span class="subtitle">Simulateur de Toilettes 2D (FLIP)</span>
+        </div>
+      </div>
+
+      <div class="status-pills">
+        <div class="pill" id="water-status-pill">
+          <span class="color-dot" id="water-color-dot"></span>
+          <span id="water-status-text">Eau : Cristalline</span>
+        </div>
+        <div class="pill pill-counter" title="Nombre de cacas évacués">
+          <span>🌊</span>
+          <span id="flushed-count">0 évacués</span>
+        </div>
+        <div class="pill pill-fps" title="Images par seconde"><span id="fps-counter">60 FPS</span></div>
+        <div class="pill pill-clog hidden" id="clog-pill">
+          <span>🚨</span>
+          <span>BOUCHÉ ! Prends la ventouse !</span>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <button class="mode-link toilet-btn" id="btn-toilet-style" title="Changer de toilettes">🚽 Classique</button>
+        <a class="mode-link" href="../" title="Jouer au mode Campagne !">🎮 Campagne</a>
+        <a class="mode-link" href="../3d/" title="Essayer la version 3D !">🧊 3D</a>
+        <button class="icon-btn" id="btn-fart" title="Prout surprise !">💨</button>
+        <button class="icon-btn" id="btn-sound" title="Activer / couper le son">🔊</button>
+        <button class="icon-btn" id="btn-reset" title="Tout nettoyer">✨</button>
+      </div>
+    </header>
+
+    <!-- Main Playfield Canvas -->
+    <main class="stage-wrap">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Floating Hint Banner (fades after interaction) -->
+      <div class="hint-toast" id="hint-toast">
+        👆 Attrape et lance les cacas dans la cuvette — ou clique sur la poignée pour tirer la chasse !
+      </div>
+
+      <!-- Clog Alert Overlay Banner -->
+      <div class="clog-banner hidden" id="clog-banner">
+        <div class="clog-banner-inner">
+          <span class="clog-emoji"><svg class="svg-icon svg-icon-lg" viewBox="0 0 36 36" aria-hidden="true"><rect x="15.5" y="2" width="5" height="19" rx="2.5" fill="#e09f5a" stroke="#2c3e50" stroke-width="2.4"/><path d="M7 29 C7 19 29 19 29 29 Z" fill="#e63946" stroke="#2c3e50" stroke-width="2.4"/><ellipse cx="18" cy="29.5" rx="12" ry="3.2" fill="#c1121f" stroke="#2c3e50" stroke-width="2.4"/></svg></span>
+          <div>
+            <strong>OH NON ! LES TOILETTES SONT BOUCHÉES !</strong>
+            <p>Clique sur la <b>Ventouse</b> et pompe de haut en bas dans la cuvette !</p>
+          </div>
+          <button id="btn-quick-plunger" class="btn-quick-plunger">Prendre la ventouse</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- Bottom Controls Dock -->
+    <footer class="dock">
+      <!-- Tool Mode Switch -->
+      <div class="dock-group dock-tools">
+        <button class="tool-btn active" id="tool-hand" title="Attraper, lancer & éclabousser">
+          <span class="btn-emoji">✋</span>
+          <span class="btn-label">Main</span>
+        </button>
+        <button class="tool-btn" id="tool-plunger" title="Pomper pour déboucher !">
+          <span class="btn-emoji"><svg class="svg-icon" viewBox="0 0 36 36" aria-hidden="true"><rect x="15.5" y="2" width="5" height="19" rx="2.5" fill="#e09f5a" stroke="#2c3e50" stroke-width="2.4"/><path d="M7 29 C7 19 29 19 29 29 Z" fill="#e63946" stroke="#2c3e50" stroke-width="2.4"/><ellipse cx="18" cy="29.5" rx="12" ry="3.2" fill="#c1121f" stroke="#2c3e50" stroke-width="2.4"/></svg></span>
+          <span class="btn-label">Ventouse</span>
+        </button>
+      </div>
+
+      <div class="dock-divider"></div>
+
+      <!-- Spawners: Poops & Toilet Paper -->
+      <div class="dock-group dock-spawners" id="spawner-bar">
+        <button class="spawn-btn" data-spawn="classic" title="Caca classique — flotte un peu, teinte marron">
+          <span class="btn-emoji">💩</span>
+          <span class="btn-label">Classique</span>
+        </button>
+        <button class="spawn-btn" data-spawn="log" title="La Bûche — long, souple, peut boucher !">
+          <span class="btn-emoji"><svg class="svg-icon" viewBox="0 0 36 36" aria-hidden="true"><path d="M7 23 C11 15 16 14 20 18 C24 22 28 19 30 13" fill="none" stroke="#2c3e50" stroke-width="11" stroke-linecap="round"/><path d="M7 23 C11 15 16 14 20 18 C24 22 28 19 30 13" fill="none" stroke="#7a4924" stroke-width="6.8" stroke-linecap="round"/><path d="M8.5 21.5 C12 15.5 16 15 19.5 18" fill="none" stroke="#a66b3c" stroke-width="2.2" stroke-linecap="round"/><circle cx="10.5" cy="19.5" r="1.4" fill="#fff"/><circle cx="10.8" cy="19.5" r="0.7" fill="#1e272e"/></svg></span>
+          <span class="btn-label">Bûche</span>
+        </button>
+        <button class="spawn-btn" data-spawn="pebbles" title="Crottes de lapin — pluie de billes !">
+          <span class="btn-emoji">🐇</span>
+          <span class="btn-label">Lapin</span>
+        </button>
+        <button class="spawn-btn" data-spawn="mega" title="Méga Colosse — ÉNORME éclaboussure !">
+          <span class="btn-emoji">👑</span>
+          <span class="btn-label">Colosse</span>
+        </button>
+        <button class="spawn-btn" data-spawn="toxic" title="Toxique — eau vert fluo radioactif !">
+          <span class="btn-emoji">☢️</span>
+          <span class="btn-label">Toxique</span>
+        </button>
+        <button class="spawn-btn" data-spawn="unicorn" title="Licorne — eau rose arc-en-ciel !">
+          <span class="btn-emoji">🦄</span>
+          <span class="btn-label">Licorne</span>
+        </button>
+        <button class="spawn-btn" data-spawn="spicy" title="Pimenté — eau rouge lave !">
+          <span class="btn-emoji">🌶️</span>
+          <span class="btn-label">Piment</span>
+        </button>
+        <button class="spawn-btn" data-spawn="golden" title="Doré VIP — eau dorée brillante !">
+          <span class="btn-emoji">✨</span>
+          <span class="btn-label">Doré</span>
+        </button>
+        <button class="spawn-btn spawn-tp" data-spawn="tp" title="Papier toilette souple — attention à ne pas trop en mettre !">
+          <span class="btn-emoji">🧻</span>
+          <span class="btn-label">Papier</span>
+        </button>
+      </div>
+
+      <div class="dock-divider"></div>
+
+      <!-- Flush & Fill Buttons -->
+      <div class="dock-group dock-flush">
+        <button class="fill-btn" id="btn-fill" title="Maintenir pour faire couler l'eau et faire déborder ! (F)">
+          <span class="fill-icon">💧</span>
+          <span class="fill-text">REMPLIR</span>
+        </button>
+        <button class="flush-btn" id="btn-flush" title="Tirer la chasse d'eau (Espace)">
+          <span class="flush-icon">🌊</span>
+          <span class="flush-text">CHASSE !</span>
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <svg width="0" height="0" style="position:absolute;pointer-events:none" aria-hidden="true">
+    <defs>
+      <filter id="liquid-goo" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB">
+        <feGaussianBlur in="SourceGraphic" stdDeviation="5.5" result="blur" />
+        <feColorMatrix in="blur" mode="matrix" values="
+          1 0 0 0 0
+          0 1 0 0 0
+          0 0 1 0 0
+          0 0 0 32 -15" result="goo" />
+      </filter>
+    </defs>
+  </svg>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
