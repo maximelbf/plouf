@@ -976,27 +976,38 @@ body {
     text-overflow: ellipsis;
   }
 
-  #btn-spray,
-  #btn-retract {
-    flex: 1 1 0;
+  #btn-spray {
+    flex: 1.35 1 0;
     min-width: 0;
     height: 46px;
     min-height: 44px;
     padding: 3px 6px;
     flex-direction: row;
-    gap: 5px;
+    gap: 4px;
+    border-radius: 12px;
+  }
+
+  #btn-retract {
+    flex: 0.95 1 0;
+    min-width: 0;
+    height: 46px;
+    min-height: 44px;
+    padding: 3px 5px;
+    flex-direction: row;
+    gap: 4px;
     border-radius: 12px;
   }
 
   #btn-spray .btn-emoji,
   #btn-retract .btn-emoji {
-    font-size: 18px;
+    font-size: 16px;
   }
 
   #btn-spray .btn-label,
   #btn-retract .btn-label {
-    font-size: 11px;
+    font-size: 10.5px;
     margin-top: 0;
+    white-space: nowrap;
   }
 
   #btn-flush {

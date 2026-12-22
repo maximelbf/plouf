@@ -62,10 +62,10 @@ export class GameRenderer {
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     if (this.height > this.width) {
-      // Portrait mobile: zoom horizontally around the toilet so bowl, handle & wall TP stay generous and tappable
-      const visibleW = Math.min(WORLD_W, 3.2);
+      // Portrait mobile: keep full tank, handle, bowl & wall TP dispenser inside vertical frame
+      const visibleW = Math.min(WORLD_W, 3.92);
       this.scale = Math.min(this.width / visibleW, this.height / WORLD_H);
-      this.offsetX = this.width * 0.5 - 2.08 * this.scale;
+      this.offsetX = this.width * 0.5 - 2.02 * this.scale;
       this.offsetY = (this.height - WORLD_H * this.scale) * 0.5;
     } else {
       // Fit 4.0 x 3.0 world cleanly with slight breathing room
