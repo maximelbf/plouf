@@ -1,4 +1,4 @@
-import { WORLD_W, WORLD_H, GRID_W, GRID_H, CELL_SIZE } from './levels_v3.js';
+import { LANDSCAPE_LAYOUT } from './levels_v3.js';
 
 const SOLID_CELL = 0;
 const FLUID_CELL = 1;
@@ -17,23 +17,55 @@ export const FLUID_KIND_DESTOP = 2;
  * - 2 (DESTOP): Vivid emerald-lime acid gel that dissolves clogs cell-by-cell
  */
 export class PipeFlipFluidV3 {
-  constructor() {
-    this.nx = 100;
-    this.ny = 70;
-    this.fNumX = 100;
-    this.fNumY = 70;
-    this.fNumCells = this.fNumX * this.fNumY;
-    this.h = 8;
-    this.fInvSpacing = 1 / this.h;
-
+  constructor(layout = LANDSCAPE_LAYOUT) {
     this.maxParticles = 2600;
-    this.particleRadius = 0.33 * this.h; // 2.64 px
     this.gravity = 560;
     this.maxSpeed = 620;
     this.flipRatio = 0.94;
     this.numPressureIters = 14;
     this.numParticleIters = 1;
     this.overRelaxation = 1.85;
+
+    // Particle buffers (fixed capacity)
+    this.numParticles = 0;
+    this.particlePos = new Float32Array(2 * this.maxParticles);
+    this.particleVel = new Float32Array(2 * this.maxParticles);
+    this.particleColor = new Float32Array(3 * this.maxParticles);
+    this.particleKind = new Uint8Array(this.maxParticles);
+    this.particlePotency = new Float32Array(this.maxParticles);
+    this.particleIsFlush = new Uint8Array(this.maxParticles);
+    this.cellParticleIds = new Int32Array(this.maxParticles);
+
+    this.exitFlowCount = 0;
+    this.exitGoal = 85;
+    this.drainOpen = false;
+    this.flushTimer = 0;
+    this._flushSpawnAcc = 0;
+
+    this.setLayout(layout);
+  }
+
+  setLayout(layout = LANDSCAPE_LAYOUT) {
+    this.layout = layout || LANDSCAPE_LAYOUT;
+    this.nx = this.layout.flipNx ?? 100;
+    this.ny = this.layout.flipNy ?? 70;
+    this.fNumX = this.nx;
+    this.fNumY = this.ny;
+    this.fNumCells = this.fNumX * this.fNumY;
+    this.h = this.layout.flipH ?? 8;
+    this.fInvSpacing = 1 / this.h;
+
+    this.worldW = this.layout.worldW ?? 800;
+    this.worldH = this.layout.worldH ?? 560;
+    this.gridW = this.layout.gridW ?? 400;
+    this.gridH = this.layout.gridH ?? 280;
+    this.cellSize = this.layout.cellSize ?? 2;
+    this.floorY = this.layout.floorY ?? 165;
+    this.bowlX = this.layout.bowlDrain?.x ?? 172;
+    this.bowlDrainY = this.layout.bowlDrain?.y ?? (this.floorY + 1);
+    this.flushDuration = this.layout.mode === 'portrait' ? 5.2 : 4.4;
+
+    this.particleRadius = 0.33 * this.h; // 2.64 px
 
     // Staggered MAC grid arrays (row-major: j * fNumX + i)
     this.u = new Float32Array(this.fNumCells);
@@ -52,26 +84,16 @@ export class PipeFlipFluidV3 {
     this.fluidCells = new Int32Array(this.fNumCells);
     this.numFluidCells = 0;
 
-    // Particle buffers
-    this.numParticles = 0;
-    this.particlePos = new Float32Array(2 * this.maxParticles);
-    this.particleVel = new Float32Array(2 * this.maxParticles);
-    this.particleColor = new Float32Array(3 * this.maxParticles);
-    this.particleKind = new Uint8Array(this.maxParticles);
-    this.particlePotency = new Float32Array(this.maxParticles);
-    this.particleIsFlush = new Uint8Array(this.maxParticles);
-
     // Spatial hash for fast O(N) particle separation
     this.pInvSpacing = 1 / (2.2 * this.particleRadius);
-    this.pNumX = Math.floor(WORLD_W * this.pInvSpacing) + 1;
-    this.pNumY = Math.floor(WORLD_H * this.pInvSpacing) + 1;
+    this.pNumX = Math.floor(this.worldW * this.pInvSpacing) + 1;
+    this.pNumY = Math.floor(this.worldH * this.pInvSpacing) + 1;
     this.pNumCells = this.pNumX * this.pNumY;
     this.numCellParticles = new Int32Array(this.pNumCells);
     this.firstCellParticle = new Int32Array(this.pNumCells + 1);
-    this.cellParticleIds = new Int32Array(this.maxParticles);
 
+    this.numParticles = 0;
     this.exitFlowCount = 0;
-    this.exitGoal = 85;
     this.drainOpen = false;
     this.flushTimer = 0;
     this._flushSpawnAcc = 0;
@@ -86,31 +108,38 @@ export class PipeFlipFluidV3 {
   }
 
   /**
-   * Left inner wall x-coordinate of the toilet bowl for y in [96, 166].
+   * Left inner wall x-coordinate of the toilet bowl for y in [floorY-69, floorY+1].
    */
   bowlLeft(y) {
-    const t = Math.max(0, Math.min(1, (y - 96) / 70));
-    return 132 + 22 * t;
+    const bowlTopY = this.floorY - 69;
+    const t = Math.max(0, Math.min(1, (y - bowlTopY) / 70));
+    return (this.bowlX - 40) + 22 * t;
   }
 
   /**
-   * Right inner wall x-coordinate of the toilet bowl for y in [96, 166].
+   * Right inner wall x-coordinate of the toilet bowl for y in [floorY-69, floorY+1].
    */
   bowlRight(y) {
-    const t = Math.max(0, Math.min(1, (y - 96) / 70));
-    return 212 - 22 * t;
+    const bowlTopY = this.floorY - 69;
+    const t = Math.max(0, Math.min(1, (y - bowlTopY) / 70));
+    return (this.bowlX + 40) - 22 * t;
   }
 
   /**
-   * Synchronize the 100x70 fluid openness mask `s` from the 400x280 PipeTerrainV3 grid (4x4 blocks).
+   * Synchronize the FLIP fluid openness mask `s` from the PipeTerrainV3 grid (4x4 blocks).
    */
   syncFromTerrain(terrain, drainOpen = this.drainOpen) {
     const fNumX = this.fNumX;
     const fNumY = this.fNumY;
     const h = this.h;
+    const tGridW = terrain?.gridW ?? this.gridW;
+    const tGridH = terrain?.gridH ?? this.gridH;
     const pipeMask = terrain?.pipeMask;
     const exitMask = terrain?.exitMask;
     const mat = terrain?.mat;
+    const bowlTopY = this.floorY - 69;
+    const aboveFloorY = this.floorY - 1;
+    const throatCheckY = this.floorY + 9;
 
     for (let j = 0; j < fNumY; j++) {
       const cy = (j + 0.5) * h;
@@ -119,8 +148,8 @@ export class PipeFlipFluidV3 {
         const cx = (i + 0.5) * h;
         const cellIdx = row + i;
 
-        if (cy <= 164) {
-          if (cy >= 96 && cx >= this.bowlLeft(cy) && cx <= this.bowlRight(cy)) {
+        if (cy <= aboveFloorY) {
+          if (cy >= bowlTopY && cx >= this.bowlLeft(cy) && cx <= this.bowlRight(cy)) {
             this.s[cellIdx] = 1;
           } else {
             this.s[cellIdx] = 0;
@@ -141,11 +170,11 @@ export class PipeFlipFluidV3 {
 
         for (let oy = 0; oy < 4; oy++) {
           const gy = gy0 + oy;
-          if (gy >= GRID_H) continue;
-          const tRow = gy * GRID_W;
+          if (gy >= tGridH) continue;
+          const tRow = gy * tGridW;
           for (let ox = 0; ox < 4; ox++) {
             const gx = gx0 + ox;
-            if (gx >= GRID_W) continue;
+            if (gx >= tGridW) continue;
             const tIdx = tRow + gx;
             const pm = pipeMask[tIdx];
             if (pm === 2 || (exitMask && exitMask[tIdx] === 1)) hasExit = true;
@@ -154,7 +183,7 @@ export class PipeFlipFluidV3 {
           }
         }
 
-        if (cy <= 174) {
+        if (cy <= throatCheckY) {
           // Bowl throat valve: open ONLY when drainOpen AND openCount >= 6
           this.s[cellIdx] = drainOpen && openCount >= 6 ? 1 : 0;
         } else {
@@ -193,7 +222,7 @@ export class PipeFlipFluidV3 {
 
     const cols = 20;
     const rows = 11;
-    const yStart = 122;
+    const yStart = this.floorY - 43;
     const ySpan = 36;
     const r = this.particleRadius;
 
@@ -255,11 +284,11 @@ export class PipeFlipFluidV3 {
   }
 
   /**
-   * Open the bowl drain valve and launch a sustained toilet flush stream (~4.2s).
+   * Open the bowl drain valve and launch a sustained toilet flush stream.
    */
   triggerFlush() {
     this.drainOpen = true;
-    this.flushTimer = 4.2;
+    this.flushTimer = this.flushDuration;
     this.injectFlushWater(24);
   }
 
@@ -268,10 +297,12 @@ export class PipeFlipFluidV3 {
    */
   injectFlushWater(count = 16) {
     const cap = this.maxParticles - 450;
+    const rimLeftX = this.bowlX - 32;
+    const rimY = this.floorY - 61;
     for (let k = 0; k < count; k++) {
       if (this.numParticles >= cap) break;
-      const x = 140 + Math.random() * 64;
-      const y = 104 + (Math.random() - 0.5) * 4;
+      const x = rimLeftX + Math.random() * 64;
+      const y = rimY + (Math.random() - 0.5) * 4;
       const vx = (Math.random() - 0.5) * 32;
       const vy = 125 + Math.random() * 75;
       const sparkle = Math.random() * 20;
@@ -370,6 +401,12 @@ export class PipeFlipFluidV3 {
   _integrateParticles(dt, terrain) {
     const maxSpeed = this.maxSpeed;
     const maxSpeedSq = maxSpeed * maxSpeed;
+    const tGridW = terrain?.gridW ?? this.gridW;
+    const tGridH = terrain?.gridH ?? this.gridH;
+    const tCellSize = terrain?.cellSize ?? this.cellSize;
+    const worldW = this.worldW;
+    const worldH = this.worldH;
+    const throatY = this.floorY + 1;
     const pipeMask = terrain?.pipeMask;
     const exitMask = terrain?.exitMask;
     const flowX = terrain?.flowX;
@@ -393,10 +430,10 @@ export class PipeFlipFluidV3 {
       let x = this.particlePos[p2];
       let y = this.particlePos[p2 + 1];
 
-      if (y > 166) {
-        const fgx = Math.max(0, Math.min(GRID_W - 1, Math.floor(x / CELL_SIZE)));
-        const fgy = Math.max(0, Math.min(GRID_H - 1, Math.floor(y / CELL_SIZE)));
-        const ftIdx = fgy * GRID_W + fgx;
+      if (y > throatY) {
+        const fgx = Math.max(0, Math.min(tGridW - 1, Math.floor(x / tCellSize)));
+        const fgy = Math.max(0, Math.min(tGridH - 1, Math.floor(y / tCellSize)));
+        const ftIdx = fgy * tGridW + fgx;
         const fx = flowX ? flowX[ftIdx] : 0;
         const fy = flowY ? flowY[ftIdx] : 0;
         if (fx !== 0 || fy !== 0) {
@@ -418,17 +455,17 @@ export class PipeFlipFluidV3 {
       x += vx * dt;
       y += vy * dt;
 
-      if (y > WORLD_H + 10 || x > WORLD_W + 10 || x < -10) {
+      if (y > worldH + 10 || x > worldW + 10 || x < -10) {
         this._removeParticle(i);
         continue;
       }
 
       // Check SORTIE exit zone: ONLY FLUSH (kind === 0) increments exitFlowCount
-      if (y > 166 && pipeMask) {
-        const gx = Math.floor(x / CELL_SIZE);
-        const gy = Math.floor(y / CELL_SIZE);
-        if (gx >= 0 && gx < GRID_W && gy >= 0 && gy < GRID_H) {
-          const tIdx = gy * GRID_W + gx;
+      if (y > throatY && pipeMask) {
+        const gx = Math.floor(x / tCellSize);
+        const gy = Math.floor(y / tCellSize);
+        if (gx >= 0 && gx < tGridW && gy >= 0 && gy < tGridH) {
+          const tIdx = gy * tGridW + gx;
           if (pipeMask[tIdx] === 2 || (exitMask && exitMask[tIdx] === 1)) {
             if (kind === FLUID_KIND_FLUSH) {
               this.exitFlowCount++;
@@ -462,6 +499,7 @@ export class PipeFlipFluidV3 {
       [0, -6],
     ];
 
+    const tCellSize = terrain?.cellSize ?? this.cellSize;
     let i = 0;
     while (i < this.numParticles) {
       if (this.particleKind[i] !== FLUID_KIND_DESTOP) {
@@ -483,8 +521,8 @@ export class PipeFlipFluidV3 {
         let hitAny = false;
 
         for (let k = 0; k < 5; k++) {
-          const gx = Math.floor((px + probeOffsets[k][0]) / CELL_SIZE);
-          const gy = Math.floor((py + probeOffsets[k][1]) / CELL_SIZE);
+          const gx = Math.floor((px + probeOffsets[k][0]) / tCellSize);
+          const gy = Math.floor((py + probeOffsets[k][1]) / tCellSize);
           if (terrain.dissolveCellByAcid(gx, gy, acidPower, onEvent)) {
             hitAny = true;
             terrainChanged = true;
@@ -622,6 +660,14 @@ export class PipeFlipFluidV3 {
     const fNumX = this.fNumX;
     const fNumY = this.fNumY;
     const s = this.s;
+    const tGridW = terrain?.gridW ?? this.gridW;
+    const tGridH = terrain?.gridH ?? this.gridH;
+    const tCellSize = terrain?.cellSize ?? this.cellSize;
+    const worldW = this.worldW;
+    const worldH = this.worldH;
+    const bowlTopY = this.floorY - 69;
+    const bowlBottomY = this.floorY + 1;
+    const throatBotY = this.floorY + 11;
     const pipeMask = terrain?.pipeMask;
     const mat = terrain?.mat;
 
@@ -637,9 +683,9 @@ export class PipeFlipFluidV3 {
         if (vy < 0) vy = 0;
       }
 
-      if (y <= 166) {
-        const left = this.bowlLeft(Math.max(96, y)) + r;
-        const right = this.bowlRight(Math.max(96, y)) - r;
+      if (y <= bowlBottomY) {
+        const left = this.bowlLeft(Math.max(bowlTopY, y)) + r;
+        const right = this.bowlRight(Math.max(bowlTopY, y)) - r;
         if (x < left) {
           x = left;
           if (vx < 0) vx = 0;
@@ -648,14 +694,14 @@ export class PipeFlipFluidV3 {
           if (vx > 0) vx = 0;
         }
 
-        if (!drainOpen && y > 166 - r) {
-          y = 166 - r;
+        if (!drainOpen && y > bowlBottomY - r) {
+          y = bowlBottomY - r;
           if (vy > 0) vy = 0;
         }
       } else if (pipeMask && mat) {
-        const gx = Math.max(0, Math.min(GRID_W - 1, Math.floor(x / CELL_SIZE)));
-        const gy = Math.max(0, Math.min(GRID_H - 1, Math.floor(y / CELL_SIZE)));
-        const tIdx = gy * GRID_W + gx;
+        const gx = Math.max(0, Math.min(tGridW - 1, Math.floor(x / tCellSize)));
+        const gy = Math.max(0, Math.min(tGridH - 1, Math.floor(y / tCellSize)));
+        const tIdx = gy * tGridW + gx;
 
         if (pipeMask[tIdx] === 0 || mat[tIdx] > 0) {
           let bestDistSq = Infinity;
@@ -664,15 +710,15 @@ export class PipeFlipFluidV3 {
 
           for (let oy = -4; oy <= 4; oy++) {
             const ngy = gy + oy;
-            if (ngy < 0 || ngy >= GRID_H) continue;
-            const tRow = ngy * GRID_W;
+            if (ngy < 0 || ngy >= tGridH) continue;
+            const tRow = ngy * tGridW;
             for (let ox = -4; ox <= 4; ox++) {
               const ngx = gx + ox;
-              if (ngx < 0 || ngx >= GRID_W) continue;
+              if (ngx < 0 || ngx >= tGridW) continue;
               const nIdx = tRow + ngx;
               if (pipeMask[nIdx] >= 1 && mat[nIdx] === 0) {
-                const cx = (ngx + 0.5) * CELL_SIZE;
-                const cy = (ngy + 0.5) * CELL_SIZE;
+                const cx = (ngx + 0.5) * tCellSize;
+                const cy = (ngy + 0.5) * tCellSize;
                 const dSq = (cx - x) * (cx - x) + (cy - y) * (cy - y);
                 if (dSq < bestDistSq) {
                   bestDistSq = dSq;
@@ -689,15 +735,15 @@ export class PipeFlipFluidV3 {
             const dist = Math.sqrt(dx * dx + dy * dy) || 1;
             const nx = dx / dist;
             const ny = dy / dist;
-            x = bestX - nx * (CELL_SIZE * 0.35);
-            y = bestY - ny * (CELL_SIZE * 0.35);
+            x = bestX - nx * (tCellSize * 0.35);
+            y = bestY - ny * (tCellSize * 0.35);
             const vn = vx * nx + vy * ny;
             if (vn < 0) {
               vx -= vn * nx;
               vy -= vn * ny;
             }
-          } else if (y < 176 && drainOpen) {
-            y = 165 - r;
+          } else if (y < throatBotY && drainOpen) {
+            y = this.floorY - r;
             if (vy > 0) vy = 0;
           }
         }
@@ -749,12 +795,12 @@ export class PipeFlipFluidV3 {
       if (x < r) {
         x = r;
         if (vx < 0) vx = 0;
-      } else if (x > WORLD_W - r) {
-        x = WORLD_W - r;
+      } else if (x > worldW - r) {
+        x = worldW - r;
         if (vx > 0) vx = 0;
       }
-      if (y > WORLD_H - r) {
-        y = WORLD_H - r;
+      if (y > worldH - r) {
+        y = worldH - r;
         if (vy > 0) vy = 0;
       }
 
@@ -996,14 +1042,14 @@ export class PipeFlipFluidV3 {
   renderTo(rawCtx) {
     if (!rawCtx) return;
 
-    const targetW = rawCtx.canvas?.width || 400;
-    const targetH = rawCtx.canvas?.height || 280;
+    const targetW = rawCtx.canvas?.width || this.worldW;
+    const targetH = rawCtx.canvas?.height || this.worldH;
     rawCtx.clearRect(0, 0, targetW, targetH);
 
     if (this.numParticles <= 0) return;
 
-    const sx = targetW / WORLD_W;
-    const sy = targetH / WORLD_H;
+    const sx = targetW / this.worldW;
+    const sy = targetH / this.worldH;
     const r = this.particleRadius * sx * 1.52;
     const pos = this.particlePos;
     const kind = this.particleKind;

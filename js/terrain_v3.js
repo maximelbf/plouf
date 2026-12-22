@@ -1,13 +1,8 @@
 import {
-  WORLD_W,
-  WORLD_H,
-  GRID_W,
-  GRID_H,
-  CELL_SIZE,
+  LANDSCAPE_LAYOUT,
   MAT,
   MAT_INFO,
   TOOLS,
-  BOWL_DRAIN,
 } from './levels_v3.js';
 
 const COLOR_CACHE = new Map();
@@ -231,18 +226,37 @@ function expandPolylineWithElbows(pts, elbows, pipeRadius) {
 }
 
 /**
- * High-resolution 400x280 (CELL_SIZE = 2) pipe-conforming terrain for PLOUF ! v3.
- * Maps 4x4 cell blocks cleanly to the 100x70 FLIP grid, renders organic marbled
+ * High-resolution pipe-conforming terrain for PLOUF ! v3.
+ * Maps 4x4 cell blocks cleanly to the FLIP grid, renders organic marbled
  * poops via precomputed multi-octave noise + dirty-rect partial putImageData,
  * and supports real-time FLIP Destop acid dissolution.
  */
 export class PipeTerrainV3 {
-  constructor() {
-    this.width = GRID_W;
-    this.height = GRID_H;
-    this.cellSize = CELL_SIZE;
+  constructor(layout = LANDSCAPE_LAYOUT) {
+    this.crumbs = [];
+    this.fizzSparks = [];
+    this.totalInitialClogCells = 0;
+    this.remainingClogCells = 0;
+    this.setLayout(layout);
+  }
 
-    const total = GRID_W * GRID_H;
+  setLayout(layout = LANDSCAPE_LAYOUT) {
+    this.layout = layout || LANDSCAPE_LAYOUT;
+    this.worldW = this.layout.worldW ?? 800;
+    this.worldH = this.layout.worldH ?? 560;
+    this.gridW = this.layout.gridW ?? 400;
+    this.gridH = this.layout.gridH ?? 280;
+    this.cellSize = this.layout.cellSize ?? 2;
+    this.floorY = this.layout.floorY ?? 165;
+    this.bowlDrain = {
+      x: this.layout.bowlDrain?.x ?? 172,
+      y: this.layout.bowlDrain?.y ?? (this.floorY + 1),
+    };
+
+    this.width = this.gridW;
+    this.height = this.gridH;
+
+    const total = this.gridW * this.gridH;
     this.pipeMask = new Uint8Array(total);
     this.exitMask = new Uint8Array(total);
     this.flowX = new Float32Array(total);
@@ -261,10 +275,10 @@ export class PipeTerrainV3 {
 
     if (typeof document !== 'undefined') {
       this.canvas = document.createElement('canvas');
-      this.canvas.width = GRID_W;
-      this.canvas.height = GRID_H;
+      this.canvas.width = this.gridW;
+      this.canvas.height = this.gridH;
       this.ctx = this.canvas.getContext('2d');
-      this.imgData = this.ctx ? this.ctx.createImageData(GRID_W, GRID_H) : null;
+      this.imgData = this.ctx ? this.ctx.createImageData(this.gridW, this.gridH) : null;
     } else {
       this.canvas = null;
       this.ctx = null;
@@ -273,12 +287,12 @@ export class PipeTerrainV3 {
 
     this.dirtyMinX = 0;
     this.dirtyMinY = 0;
-    this.dirtyMaxX = GRID_W - 1;
-    this.dirtyMaxY = GRID_H - 1;
+    this.dirtyMaxX = this.gridW - 1;
+    this.dirtyMaxY = this.gridH - 1;
     this.hasDirty = true;
 
-    this.crumbs = [];
-    this.fizzSparks = [];
+    this.crumbs.length = 0;
+    this.fizzSparks.length = 0;
     this.totalInitialClogCells = 0;
     this.remainingClogCells = 0;
   }
@@ -296,8 +310,8 @@ export class PipeTerrainV3 {
   }
 
   resetDirty() {
-    this.dirtyMinX = GRID_W;
-    this.dirtyMinY = GRID_H;
+    this.dirtyMinX = this.gridW;
+    this.dirtyMinY = this.gridH;
     this.dirtyMaxX = -1;
     this.dirtyMaxY = -1;
     this.hasDirty = false;
@@ -306,13 +320,13 @@ export class PipeTerrainV3 {
   _markFullDirty() {
     this.dirtyMinX = 0;
     this.dirtyMinY = 0;
-    this.dirtyMaxX = GRID_W - 1;
-    this.dirtyMaxY = GRID_H - 1;
+    this.dirtyMaxX = this.gridW - 1;
+    this.dirtyMaxY = this.gridH - 1;
     this.hasDirty = true;
   }
 
   _markDirtyCell(gx, gy) {
-    if (gx < 0 || gx >= GRID_W || gy < 0 || gy >= GRID_H) return;
+    if (gx < 0 || gx >= this.gridW || gy < 0 || gy >= this.gridH) return;
     if (gx < this.dirtyMinX) this.dirtyMinX = gx;
     if (gy < this.dirtyMinY) this.dirtyMinY = gy;
     if (gx > this.dirtyMaxX) this.dirtyMaxX = gx;
@@ -323,8 +337,8 @@ export class PipeTerrainV3 {
   _markDirtyRect(minX, minY, maxX, maxY) {
     const x0 = Math.max(0, minX);
     const y0 = Math.max(0, minY);
-    const x1 = Math.min(GRID_W - 1, maxX);
-    const y1 = Math.min(GRID_H - 1, maxY);
+    const x1 = Math.min(this.gridW - 1, maxX);
+    const y1 = Math.min(this.gridH - 1, maxY);
     if (x0 > x1 || y0 > y1) return;
     if (x0 < this.dirtyMinX) this.dirtyMinX = x0;
     if (y0 < this.dirtyMinY) this.dirtyMinY = y0;
@@ -417,17 +431,20 @@ export class PipeTerrainV3 {
       }
     }
 
-    // Connect toilet bowl drain throat (172, 166) radius 19 for y >= 160
-    const drainX = BOWL_DRAIN?.x ?? 172;
-    const drainY = BOWL_DRAIN?.y ?? 166;
-    const minThroatGy = Math.floor(160 / CELL_SIZE);
+    // Connect toilet bowl drain throat relative to layout bowlDrain & floorY
+    const gridW = this.gridW;
+    const gridH = this.gridH;
+    const cellSize = this.cellSize;
+    const drainX = this.bowlDrain.x;
+    const drainY = this.bowlDrain.y;
+    const minThroatGy = Math.max(0, Math.floor((this.floorY - 5) / cellSize));
     this._rasterizeCircle(drainX, drainY, 19, 1, minThroatGy);
 
-    const throatMinGx = Math.max(0, Math.floor((drainX - 24) / CELL_SIZE));
-    const throatMaxGx = Math.min(GRID_W - 1, Math.ceil((drainX + 24) / CELL_SIZE));
-    const throatMaxGy = Math.min(GRID_H - 1, Math.ceil((drainY + 34) / CELL_SIZE));
+    const throatMinGx = Math.max(0, Math.floor((drainX - 24) / cellSize));
+    const throatMaxGx = Math.min(gridW - 1, Math.ceil((drainX + 24) / cellSize));
+    const throatMaxGy = Math.min(gridH - 1, Math.ceil((drainY + 34) / cellSize));
     for (let gy = minThroatGy; gy <= throatMaxGy; gy++) {
-      const row = gy * GRID_W;
+      const row = gy * gridW;
       for (let gx = throatMinGx; gx <= throatMaxGx; gx++) {
         const idx = row + gx;
         if (this.pipeMask[idx] === 1 && this.flowX[idx] === 0 && this.flowY[idx] === 0) {
@@ -443,16 +460,16 @@ export class PipeTerrainV3 {
       const ey = level.exit.y;
       const er = (level.exit.radius ?? 28) + 6;
       const erSq = er * er;
-      const minGx = Math.max(0, Math.floor((ex - er) / CELL_SIZE));
-      const maxGx = Math.min(GRID_W - 1, Math.ceil((ex + er) / CELL_SIZE));
-      const minGy = Math.max(0, Math.floor((ey - er) / CELL_SIZE));
-      const maxGy = Math.min(GRID_H - 1, Math.ceil((ey + er) / CELL_SIZE));
+      const minGx = Math.max(0, Math.floor((ex - er) / cellSize));
+      const maxGx = Math.min(gridW - 1, Math.ceil((ex + er) / cellSize));
+      const minGy = Math.max(0, Math.floor((ey - er) / cellSize));
+      const maxGy = Math.min(gridH - 1, Math.ceil((ey + er) / cellSize));
 
       for (let gy = minGy; gy <= maxGy; gy++) {
-        const dy = (gy + 0.5) * CELL_SIZE - ey;
-        const row = gy * GRID_W;
+        const dy = (gy + 0.5) * cellSize - ey;
+        const row = gy * gridW;
         for (let gx = minGx; gx <= maxGx; gx++) {
-          const dx = (gx + 0.5) * CELL_SIZE - ex;
+          const dx = (gx + 0.5) * cellSize - ex;
           if (dx * dx + dy * dy <= erSq) {
             const idx = row + gx;
             this.pipeMask[idx] = 2;
@@ -472,10 +489,13 @@ export class PipeTerrainV3 {
   }
 
   _rasterizePipeSegment(ax, ay, bx, by, radius, pipeIdx, cumLenBefore, totalLen, isDeadEnd) {
-    const minGx = Math.max(0, Math.floor((Math.min(ax, bx) - radius) / CELL_SIZE));
-    const maxGx = Math.min(GRID_W - 1, Math.ceil((Math.max(ax, bx) + radius) / CELL_SIZE));
-    const minGy = Math.max(0, Math.floor((Math.min(ay, by) - radius) / CELL_SIZE));
-    const maxGy = Math.min(GRID_H - 1, Math.ceil((Math.max(ay, by) + radius) / CELL_SIZE));
+    const gridW = this.gridW;
+    const gridH = this.gridH;
+    const cellSize = this.cellSize;
+    const minGx = Math.max(0, Math.floor((Math.min(ax, bx) - radius) / cellSize));
+    const maxGx = Math.min(gridW - 1, Math.ceil((Math.max(ax, bx) + radius) / cellSize));
+    const minGy = Math.max(0, Math.floor((Math.min(ay, by) - radius) / cellSize));
+    const maxGy = Math.min(gridH - 1, Math.ceil((Math.max(ay, by) + radius) / cellSize));
 
     const sdx = bx - ax;
     const sdy = by - ay;
@@ -487,10 +507,10 @@ export class PipeTerrainV3 {
     const rSq = radius * radius;
 
     for (let gy = minGy; gy <= maxGy; gy++) {
-      const cy = (gy + 0.5) * CELL_SIZE;
-      const row = gy * GRID_W;
+      const cy = (gy + 0.5) * cellSize;
+      const row = gy * gridW;
       for (let gx = minGx; gx <= maxGx; gx++) {
-        const cx = (gx + 0.5) * CELL_SIZE;
+        const cx = (gx + 0.5) * cellSize;
         let projT = 0;
         if (lenSq > 1e-8) {
           projT = ((cx - ax) * sdx + (cy - ay) * sdy) / lenSq;
@@ -522,17 +542,20 @@ export class PipeTerrainV3 {
   }
 
   _rasterizeCircle(ox, oy, radius, maskVal, minGyLimit = 0) {
+    const gridW = this.gridW;
+    const gridH = this.gridH;
+    const cellSize = this.cellSize;
     const rSq = radius * radius;
-    const minGx = Math.max(0, Math.floor((ox - radius) / CELL_SIZE));
-    const maxGx = Math.min(GRID_W - 1, Math.ceil((ox + radius) / CELL_SIZE));
-    const minGy = Math.max(minGyLimit, Math.floor((oy - radius) / CELL_SIZE));
-    const maxGy = Math.min(GRID_H - 1, Math.ceil((oy + radius) / CELL_SIZE));
+    const minGx = Math.max(0, Math.floor((ox - radius) / cellSize));
+    const maxGx = Math.min(gridW - 1, Math.ceil((ox + radius) / cellSize));
+    const minGy = Math.max(minGyLimit, Math.floor((oy - radius) / cellSize));
+    const maxGy = Math.min(gridH - 1, Math.ceil((oy + radius) / cellSize));
 
     for (let gy = minGy; gy <= maxGy; gy++) {
-      const dy = (gy + 0.5) * CELL_SIZE - oy;
-      const row = gy * GRID_W;
+      const dy = (gy + 0.5) * cellSize - oy;
+      const row = gy * gridW;
       for (let gx = minGx; gx <= maxGx; gx++) {
-        const dx = (gx + 0.5) * CELL_SIZE - ox;
+        const dx = (gx + 0.5) * cellSize - ox;
         if (dx * dx + dy * dy <= rSq) {
           this.pipeMask[row + gx] = maskVal;
         }
@@ -545,7 +568,10 @@ export class PipeTerrainV3 {
    * always steers downstream toward exit on main pipes and back toward junctions in branches.
    */
   _computeGeodesicFlowField(exitX, exitY) {
-    const total = GRID_W * GRID_H;
+    const gridW = this.gridW;
+    const gridH = this.gridH;
+    const cellSize = this.cellSize;
+    const total = gridW * gridH;
     const dist = this._distToExit;
     dist.fill(1e9);
 
@@ -582,15 +608,15 @@ export class PipeTerrainV3 {
       if (head === total) head = 0;
       inQueue[idx] = 0;
 
-      const gx = idx % GRID_W;
-      const gy = (idx / GRID_W) | 0;
+      const gx = idx % gridW;
+      const gy = (idx / gridW) | 0;
       const d0 = dist[idx];
 
       for (let k = 0; k < 8; k++) {
         const nx = gx + dirs[k][0];
         const ny = gy + dirs[k][1];
-        if (nx < 0 || nx >= GRID_W || ny < 0 || ny >= GRID_H) continue;
-        const nIdx = ny * GRID_W + nx;
+        if (nx < 0 || nx >= gridW || ny < 0 || ny >= gridH) continue;
+        const nIdx = ny * gridW + nx;
         if (this.pipeMask[nIdx] === 0) continue;
 
         const nd = d0 + dirs[k][2];
@@ -609,15 +635,15 @@ export class PipeTerrainV3 {
     const nextFlowX = new Float32Array(total);
     const nextFlowY = new Float32Array(total);
 
-    for (let gy = 0; gy < GRID_H; gy++) {
-      const row = gy * GRID_W;
-      for (let gx = 0; gx < GRID_W; gx++) {
+    for (let gy = 0; gy < gridH; gy++) {
+      const row = gy * gridW;
+      for (let gx = 0; gx < gridW; gx++) {
         const idx = row + gx;
         if (this.pipeMask[idx] === 0) continue;
 
         if (this.exitMask[idx] === 1) {
-          const dx = exitX - (gx + 0.5) * CELL_SIZE;
-          const dy = exitY - (gy + 0.5) * CELL_SIZE;
+          const dx = exitX - (gx + 0.5) * cellSize;
+          const dy = exitY - (gy + 0.5) * cellSize;
           const len = Math.hypot(dx, dy);
           if (len > 1e-4) {
             nextFlowX[idx] = dx / len;
@@ -637,12 +663,12 @@ export class PipeTerrainV3 {
         let vy = 0;
         for (let oy = -2; oy <= 2; oy++) {
           const ny = gy + oy;
-          if (ny < 0 || ny >= GRID_H) continue;
-          const nRow = ny * GRID_W;
+          if (ny < 0 || ny >= gridH) continue;
+          const nRow = ny * gridW;
           for (let ox = -2; ox <= 2; ox++) {
             if (ox === 0 && oy === 0) continue;
             const nx = gx + ox;
-            if (nx < 0 || nx >= GRID_W) continue;
+            if (nx < 0 || nx >= gridW) continue;
             const nIdx = nRow + nx;
             if (this.pipeMask[nIdx] === 0) continue;
 
@@ -689,6 +715,10 @@ export class PipeTerrainV3 {
    */
   solidifyClogs(clogsOrLevel) {
     const clogs = Array.isArray(clogsOrLevel) ? clogsOrLevel : clogsOrLevel?.clogs;
+    const gridW = this.gridW;
+    const gridH = this.gridH;
+    const cellSize = this.cellSize;
+    const minClogY = this.floorY + 11;
 
     this.mat.fill(0);
     this.hp.fill(0);
@@ -705,11 +735,11 @@ export class PipeTerrainV3 {
           const tStart = clog.tStart;
           const tEnd = clog.tEnd;
 
-          for (let gy = 0; gy < GRID_H; gy++) {
-            const cy = (gy + 0.5) * CELL_SIZE;
-            if (cy < 176) continue;
-            const row = gy * GRID_W;
-            for (let gx = 0; gx < GRID_W; gx++) {
+          for (let gy = 0; gy < gridH; gy++) {
+            const cy = (gy + 0.5) * cellSize;
+            if (cy < minClogY) continue;
+            const row = gy * gridW;
+            for (let gx = 0; gx < gridW; gx++) {
               const idx = row + gx;
               if (this.pipeMask[idx] !== 1 || this.exitMask[idx] === 1) continue;
               if (this.cellPipeIdx[idx] !== pipeIndex) continue;
@@ -747,11 +777,11 @@ export class PipeTerrainV3 {
   isCellOpen(gx, gy) {
     return (
       gx >= 0 &&
-      gx < GRID_W &&
+      gx < this.gridW &&
       gy >= 0 &&
-      gy < GRID_H &&
-      this.pipeMask[gy * GRID_W + gx] >= 1 &&
-      this.mat[gy * GRID_W + gx] === 0
+      gy < this.gridH &&
+      this.pipeMask[gy * this.gridW + gx] >= 1 &&
+      this.mat[gy * this.gridW + gx] === 0
     );
   }
 
@@ -759,24 +789,24 @@ export class PipeTerrainV3 {
    * True when grid coordinates (gx, gy) belong to a carved pipe or exit zone.
    */
   isPipeCell(gx, gy) {
-    if (gx < 0 || gx >= GRID_W || gy < 0 || gy >= GRID_H) return false;
-    return this.pipeMask[gy * GRID_W + gx] >= 1;
+    if (gx < 0 || gx >= this.gridW || gy < 0 || gy >= this.gridH) return false;
+    return this.pipeMask[gy * this.gridW + gx] >= 1;
   }
 
   /**
    * True when grid coordinates (gx, gy) currently contain clog material.
    */
   hasClogAt(gx, gy) {
-    if (gx < 0 || gx >= GRID_W || gy < 0 || gy >= GRID_H) return false;
-    return this.mat[gy * GRID_W + gx] > 0;
+    if (gx < 0 || gx >= this.gridW || gy < 0 || gy >= this.gridH) return false;
+    return this.mat[gy * this.gridW + gx] > 0;
   }
 
   /**
    * Return the unit flow tangent `{ x, y }` at grid coordinates (gx, gy).
    */
   getFlowVector(gx, gy) {
-    if (gx < 0 || gx >= GRID_W || gy < 0 || gy >= GRID_H) return { x: 0, y: 0 };
-    const idx = gy * GRID_W + gx;
+    if (gx < 0 || gx >= this.gridW || gy < 0 || gy >= this.gridH) return { x: 0, y: 0 };
+    const idx = gy * this.gridW + gx;
     return { x: this.flowX[idx], y: this.flowY[idx] };
   }
 
@@ -784,27 +814,31 @@ export class PipeTerrainV3 {
    * Return material ID (`0 = EMPTY`, `1..6`) at world coordinates (wx, wy).
    */
   getWorldMaterialAt(wx, wy) {
-    const gx = Math.floor(wx / CELL_SIZE);
-    const gy = Math.floor(wy / CELL_SIZE);
-    if (gx < 0 || gx >= GRID_W || gy < 0 || gy >= GRID_H) return 0;
-    return this.mat[gy * GRID_W + gx];
+    const gx = Math.floor(wx / this.cellSize);
+    const gy = Math.floor(wy / this.cellSize);
+    if (gx < 0 || gx >= this.gridW || gy < 0 || gy >= this.gridH) return 0;
+    return this.mat[gy * this.gridW + gx];
   }
 
   /**
    * True if world point (wx, wy) lies inside the toilet bowl/throat or a pipe cell.
    */
   isInsidePipeOrThroat(wx, wy) {
-    const gx = Math.floor(wx / CELL_SIZE);
-    const gy = Math.floor(wy / CELL_SIZE);
+    const gx = Math.floor(wx / this.cellSize);
+    const gy = Math.floor(wy / this.cellSize);
     if (this.isPipeCell(gx, gy)) return true;
-    if (wy >= 96 && wy <= 176) {
-      if (wy <= 166) {
-        const t = Math.max(0, Math.min(1, (wy - 96) / 70));
-        const left = 132 + 22 * t;
-        const right = 212 - 22 * t;
+    const bowlTopY = this.floorY - 69;
+    const bowlBotY = this.floorY + 1;
+    const throatBotY = this.floorY + 11;
+    const cx = this.bowlDrain.x;
+    if (wy >= bowlTopY && wy <= throatBotY) {
+      if (wy <= bowlBotY) {
+        const t = Math.max(0, Math.min(1, (wy - bowlTopY) / 70));
+        const left = (cx - 40) + 22 * t;
+        const right = (cx + 40) - 22 * t;
         return wx >= left && wx <= right;
       }
-      return wx >= 152 && wx <= 192;
+      return wx >= cx - 20 && wx <= cx + 20;
     }
     return false;
   }
@@ -891,17 +925,20 @@ export class PipeTerrainV3 {
         );
       }
 
-      const minGx = Math.max(0, Math.floor((origin.x - blastRadius) / CELL_SIZE));
-      const maxGx = Math.min(GRID_W - 1, Math.ceil((origin.x + blastRadius) / CELL_SIZE));
-      const minGy = Math.max(0, Math.floor((origin.y - blastRadius) / CELL_SIZE));
-      const maxGy = Math.min(GRID_H - 1, Math.ceil((origin.y + blastRadius) / CELL_SIZE));
+      const gridW = this.gridW;
+      const gridH = this.gridH;
+      const cellSize = this.cellSize;
+      const minGx = Math.max(0, Math.floor((origin.x - blastRadius) / cellSize));
+      const maxGx = Math.min(gridW - 1, Math.ceil((origin.x + blastRadius) / cellSize));
+      const minGy = Math.max(0, Math.floor((origin.y - blastRadius) / cellSize));
+      const maxGy = Math.min(gridH - 1, Math.ceil((origin.y + blastRadius) / cellSize));
 
       for (let gy = minGy; gy <= maxGy; gy++) {
-        const cellY = (gy + 0.5) * CELL_SIZE;
+        const cellY = (gy + 0.5) * cellSize;
         const dy = cellY - origin.y;
-        const row = gy * GRID_W;
+        const row = gy * gridW;
         for (let gx = minGx; gx <= maxGx; gx++) {
-          const cellX = (gx + 0.5) * CELL_SIZE;
+          const cellX = (gx + 0.5) * cellSize;
           const dx = cellX - origin.x;
           if (dx * dx + dy * dy > rSq) continue;
 
@@ -956,21 +993,24 @@ export class PipeTerrainV3 {
     const power = tool.power ?? 120;
     const rSq = radius * radius;
 
-    const minGx = Math.max(0, Math.floor((wx - radius) / CELL_SIZE));
-    const maxGx = Math.min(GRID_W - 1, Math.ceil((wx + radius) / CELL_SIZE));
-    const minGy = Math.max(0, Math.floor((wy - radius) / CELL_SIZE));
-    const maxGy = Math.min(GRID_H - 1, Math.ceil((wy + radius) / CELL_SIZE));
+    const gridW = this.gridW;
+    const gridH = this.gridH;
+    const cellSize = this.cellSize;
+    const minGx = Math.max(0, Math.floor((wx - radius) / cellSize));
+    const maxGx = Math.min(gridW - 1, Math.ceil((wx + radius) / cellSize));
+    const minGy = Math.max(0, Math.floor((wy - radius) / cellSize));
+    const maxGy = Math.min(gridH - 1, Math.ceil((wy + radius) / cellSize));
 
     let dugCount = 0;
     let resisted = false;
     const pendingExplosions = [];
 
     for (let gy = minGy; gy <= maxGy; gy++) {
-      const cy = (gy + 0.5) * CELL_SIZE;
+      const cy = (gy + 0.5) * cellSize;
       const dy = cy - wy;
-      const row = gy * GRID_W;
+      const row = gy * gridW;
       for (let gx = minGx; gx <= maxGx; gx++) {
-        const cx = (gx + 0.5) * CELL_SIZE;
+        const cx = (gx + 0.5) * cellSize;
         const dx = cx - wx;
         const distSq = dx * dx + dy * dy;
         if (distSq > rSq) continue;
@@ -1044,8 +1084,8 @@ export class PipeTerrainV3 {
    * Returns `true` if the cell was weakened/changed or cleared to EMPTY.
    */
   dissolveCellByAcid(gx, gy, power, onEvent = null) {
-    if (gx < 0 || gx >= GRID_W || gy < 0 || gy >= GRID_H) return false;
-    const idx = gy * GRID_W + gx;
+    if (gx < 0 || gx >= this.gridW || gy < 0 || gy >= this.gridH) return false;
+    const idx = gy * this.gridW + gx;
     const m = this.mat[idx];
     if (m === 0) return false;
 
@@ -1056,8 +1096,8 @@ export class PipeTerrainV3 {
     this.hp[idx] -= dmg;
     this._markDirtyCell(gx, gy);
 
-    const wx = (gx + 0.5) * CELL_SIZE;
-    const wy = (gy + 0.5) * CELL_SIZE;
+    const wx = (gx + 0.5) * this.cellSize;
+    const wy = (gy + 0.5) * this.cellSize;
 
     if (this.hp[idx] <= 0) {
       this.mat[idx] = 0;
@@ -1144,10 +1184,12 @@ export class PipeTerrainV3 {
   renderToCanvas() {
     if (!this.ctx || !this.imgData || !this.hasDirty) return this.canvas;
 
+    const gridW = this.gridW;
+    const gridH = this.gridH;
     const rMinX = Math.max(0, this.dirtyMinX - 2);
     const rMinY = Math.max(0, this.dirtyMinY - 2);
-    const rMaxX = Math.min(GRID_W - 1, this.dirtyMaxX + 2);
-    const rMaxY = Math.min(GRID_H - 1, this.dirtyMaxY + 2);
+    const rMaxX = Math.min(gridW - 1, this.dirtyMaxX + 2);
+    const rMaxY = Math.min(gridH - 1, this.dirtyMaxY + 2);
 
     if (rMinX > rMaxX || rMinY > rMaxY) {
       this.resetDirty();
@@ -1161,12 +1203,12 @@ export class PipeTerrainV3 {
     const maxHp = this.maxHp;
 
     for (let gy = rMinY; gy <= rMaxY; gy++) {
-      const row = gy * GRID_W;
+      const row = gy * gridW;
       const nyIdx = (gy & NOISE_MASK) * NOISE_SIZE;
-      const rowUp1 = gy > 0 ? (gy - 1) * GRID_W : -1;
-      const rowDn1 = gy + 1 < GRID_H ? (gy + 1) * GRID_W : -1;
-      const rowUp2 = gy > 1 ? (gy - 2) * GRID_W : -1;
-      const rowDn2 = gy + 2 < GRID_H ? (gy + 2) * GRID_W : -1;
+      const rowUp1 = gy > 0 ? (gy - 1) * gridW : -1;
+      const rowDn1 = gy + 1 < gridH ? (gy + 1) * gridW : -1;
+      const rowUp2 = gy > 1 ? (gy - 2) * gridW : -1;
+      const rowDn2 = gy + 2 < gridH ? (gy + 2) * gridW : -1;
 
       for (let gx = rMinX; gx <= rMaxX; gx++) {
         const idx = row + gx;
@@ -1274,12 +1316,12 @@ export class PipeTerrainV3 {
 
         // 2-cell neighbor check for directional bevel shading & ambient rim occlusion
         const mL1 = gx > 0 ? mat[idx - 1] : 0;
-        const mR1 = gx + 1 < GRID_W ? mat[idx + 1] : 0;
+        const mR1 = gx + 1 < gridW ? mat[idx + 1] : 0;
         const mU1 = rowUp1 >= 0 ? mat[rowUp1 + gx] : 0;
         const mD1 = rowDn1 >= 0 ? mat[rowDn1 + gx] : 0;
 
         const pL1 = gx > 0 ? pipeMask[idx - 1] : 0;
-        const pR1 = gx + 1 < GRID_W ? pipeMask[idx + 1] : 0;
+        const pR1 = gx + 1 < gridW ? pipeMask[idx + 1] : 0;
         const pU1 = rowUp1 >= 0 ? pipeMask[rowUp1 + gx] : 0;
         const pD1 = rowDn1 >= 0 ? pipeMask[rowDn1 + gx] : 0;
 
@@ -1310,12 +1352,12 @@ export class PipeTerrainV3 {
         } else {
           // 2-cell ring check for smooth rounded inner bevel & ambient rim occlusion
           const mL2 = gx > 1 ? mat[idx - 2] : 0;
-          const mR2 = gx + 2 < GRID_W ? mat[idx + 2] : 0;
+          const mR2 = gx + 2 < gridW ? mat[idx + 2] : 0;
           const mU2 = rowUp2 >= 0 ? mat[rowUp2 + gx] : 0;
           const mD2 = rowDn2 >= 0 ? mat[rowDn2 + gx] : 0;
 
           const pL2 = gx > 1 ? pipeMask[idx - 2] : 0;
-          const pR2 = gx + 2 < GRID_W ? pipeMask[idx + 2] : 0;
+          const pR2 = gx + 2 < gridW ? pipeMask[idx + 2] : 0;
           const pU2 = rowUp2 >= 0 ? pipeMask[rowUp2 + gx] : 0;
           const pD2 = rowDn2 >= 0 ? pipeMask[rowDn2 + gx] : 0;
 

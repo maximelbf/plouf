@@ -238,6 +238,10 @@ export class ToiletScene3D {
       MIDDLE: THREE.MOUSE.DOLLY,
       RIGHT: THREE.MOUSE.ROTATE,
     };
+    this.controls.touches = {
+      ONE: null,
+      TWO: THREE.TOUCH.DOLLY_ROTATE,
+    };
     this.controls.minDistance = 2.1;
     this.controls.maxDistance = 7.2;
     this.controls.minPolarAngle = 0.2;
@@ -1793,7 +1797,9 @@ export class ToiletScene3D {
   resize() {
     this.width = Math.max(this.container.clientWidth || window.innerWidth, 1);
     this.height = Math.max(this.container.clientHeight || window.innerHeight, 1);
-    this.camera.aspect = this.width / this.height;
+    const aspect = this.width / Math.max(1, this.height);
+    this.camera.fov = aspect < 0.85 ? Math.min(64, 42 / Math.max(0.66, aspect)) : 42;
+    this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(this.width, this.height);
   }

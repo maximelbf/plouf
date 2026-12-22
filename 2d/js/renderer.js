@@ -55,18 +55,26 @@ export class GameRenderer {
   resize() {
     const rect = this.canvas.parentElement.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.width = Math.max(320, rect.width);
-    this.height = Math.max(240, rect.height);
+    this.width = Math.max(180, rect.width);
+    this.height = Math.max(180, rect.height);
     this.canvas.width = Math.round(this.width * dpr);
     this.canvas.height = Math.round(this.height * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Fit 4.0 x 3.0 world cleanly with slight breathing room
-    const sx = this.width / WORLD_W;
-    const sy = this.height / WORLD_H;
-    this.scale = Math.min(sx, sy);
-    this.offsetX = (this.width - WORLD_W * this.scale) * 0.5;
-    this.offsetY = (this.height - WORLD_H * this.scale) * 0.5;
+    if (this.height > this.width) {
+      // Portrait mobile: zoom horizontally around the toilet so bowl, handle & wall TP stay generous and tappable
+      const visibleW = Math.min(WORLD_W, 3.2);
+      this.scale = Math.min(this.width / visibleW, this.height / WORLD_H);
+      this.offsetX = this.width * 0.5 - 2.08 * this.scale;
+      this.offsetY = (this.height - WORLD_H * this.scale) * 0.5;
+    } else {
+      // Fit 4.0 x 3.0 world cleanly with slight breathing room
+      const sx = this.width / WORLD_W;
+      const sy = this.height / WORLD_H;
+      this.scale = Math.min(sx, sy);
+      this.offsetX = (this.width - WORLD_W * this.scale) * 0.5;
+      this.offsetY = (this.height - WORLD_H * this.scale) * 0.5;
+    }
   }
 
   wx(x) {

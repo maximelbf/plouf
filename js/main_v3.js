@@ -1,23 +1,26 @@
-import * as LevelsMod from './levels_v3.js';
-import { WORLD_W, WORLD_H, MAT, MAT_INFO, TOOLS, LEVELS } from './levels_v3.js';
+import {
+  LANDSCAPE_LAYOUT,
+  PORTRAIT_LAYOUT,
+  getLevelsForLayout,
+  MAT,
+  MAT_INFO,
+  TOOLS,
+} from './levels_v3.js';
 import { PipeTerrainV3 } from './terrain_v3.js';
 import { PlumberSnakeV3 } from './snake_v3.js';
 import { PipeFlipFluidV3 } from './flip_pipes_v3.js';
 import { AdventureAudio } from './audio.js';
 import { AdventureRendererV3 } from './renderer_v3.js';
 
-function normalizePos(pos, fallbackX, fallbackY) {
-  if (!pos) return { x: fallbackX, y: fallbackY };
-  if (Array.isArray(pos)) return { x: pos[0] ?? fallbackX, y: pos[1] ?? fallbackY };
-  return { x: pos.x ?? fallbackX, y: pos.y ?? fallbackY };
-}
-
 const SAVE_KEY = 'plouf_adventure_v3';
 const FIXED_DT = 1 / 60;
-const HANDLE_POS = normalizePos(LevelsMod.HANDLE_POS, 114, 112);
-const BOWL_DRAIN = normalizePos(LevelsMod.BOWL_DRAIN, 172, 166);
-const MASCOT_POS = normalizePos(LevelsMod.MASCOT_POS, 278, 165);
-const HANDLE_R = 18;
+
+function isPortraitViewport() {
+  return window.innerHeight > window.innerWidth && window.innerWidth <= 900;
+}
+
+let activeLayout = isPortraitViewport() ? PORTRAIT_LAYOUT : LANDSCAPE_LAYOUT;
+let activeLevels = getLevelsForLayout(activeLayout);
 
 const TOOL_LIST = Array.isArray(TOOLS) ? TOOLS : Object.values(TOOLS || {});
 
@@ -109,15 +112,15 @@ function persistSave(saveData) {
   }
 }
 
-const terrain = new PipeTerrainV3();
-const snake = new PlumberSnakeV3();
-const fluid = new PipeFlipFluidV3();
+const terrain = new PipeTerrainV3(activeLayout);
+const snake = new PlumberSnakeV3(activeLayout);
+const fluid = new PipeFlipFluidV3(activeLayout);
 const audio = new AdventureAudio();
-const renderer = new AdventureRendererV3(dom.canvas);
+const renderer = new AdventureRendererV3(dom.canvas, activeLayout);
 
 const save = loadSave();
 
-let currentLevelIndex = clamp(save.unlockedLevel - 1, 0, Math.max(0, LEVELS.length - 1));
+let currentLevelIndex = clamp(save.unlockedLevel - 1, 0, Math.max(0, activeLevels.length - 1));
 let activeToolId = TOOL_LIST[0]?.id || 'brush_s';
 let phase = 'eat'; // 'eat' | 'clog' | 'dig' | 'victory'
 let mascotState = 'idle';
@@ -134,7 +137,13 @@ let eatSequence = null; // { chompsDone, timer, burping }
 let phase2Poop = null;
 let phase2AutoTimer = 0;
 
-// 2-button hose input states & tip tracking
+// 2-button hose & multi-touch input states
+let canvasPointerId = null;
+let sprayPointerId = null;
+let retractPointerId = null;
+let isTouchDevice =
+  typeof window !== 'undefined' &&
+  ('ontouchstart' in window || navigator.maxTouchPoints > 0);
 let rightMouseHeld = false;
 let retractBtnHeld = false;
 let retractKeyHeld = false;
@@ -160,10 +169,10 @@ let fpsFrames = 0;
 let fpsWindowStart = performance.now();
 
 const pointer = {
-  x: 400,
-  y: 300,
-  prevX: 400,
-  prevY: 300,
+  x: activeLayout.worldW * 0.5,
+  y: activeLayout.worldH * 0.5,
+  prevX: activeLayout.worldW * 0.5,
+  prevY: activeLayout.worldH * 0.5,
   vx: 0,
   vy: 0,
   down: false,
@@ -182,7 +191,7 @@ function syncCompositeInputs() {
 }
 
 function currentLevel() {
-  return LEVELS[currentLevelIndex] || LEVELS[0];
+  return activeLevels[currentLevelIndex] || activeLevels[0];
 }
 
 function isToolUnlocked(tool) {
@@ -197,8 +206,8 @@ function getTool(id) {
 
 function addPopup(x, y, text, color = '#1e293b', maxLife = 1.15, scale = 1) {
   popups.push({
-    x: clamp(x, 60, WORLD_W - 60),
-    y: clamp(y, 30, WORLD_H - 30),
+    x: clamp(x, 60, activeLayout.worldW - 60),
+    y: clamp(y, 30, activeLayout.worldH - 30),
     text,
     color,
     life: maxLife,
@@ -255,13 +264,17 @@ function updateSnakeTip() {
     return;
   }
 
+  const touchUI = isTouchDevice || activeLayout.mode === 'portrait';
   if (isSprayToolId(activeToolId)) {
     const fluidLabel = activeToolId === 'destop' ? 'Destop FLIP' : 'Jet HP';
-    dom.snakeTip.textContent = `Clic gauche déplace le tuyau • Maintiens Asperger (E) pour projeter du ${fluidLabel} • Clic droit / S rembobine !`;
+    dom.snakeTip.textContent = touchUI
+      ? `Glisse ton doigt pour guider • Maintiens Asperger pour le liquide (${fluidLabel}) !`
+      : `Clic gauche déplace le tuyau • Maintiens Asperger (E) pour projeter du ${fluidLabel} • Clic droit / S rembobine !`;
     setVisible(dom.snakeTip, !sprayTipDismissed);
   } else {
-    dom.snakeTip.textContent =
-      'Clic gauche guide le furet dans le labyrinthe • Clic droit ou S rembobine • Espace pour la chasse !';
+    dom.snakeTip.textContent = touchUI
+      ? 'Glisse ton doigt pour guider le furet • Maintiens Rembobiner pour reculer !'
+      : 'Clic gauche guide le furet dans le labyrinthe • Clic droit ou S rembobine • Espace pour la chasse !';
     setVisible(dom.snakeTip, !snakeTipDismissed);
   }
 }
@@ -313,6 +326,9 @@ function selectTool(toolId) {
 }
 
 function clearInputs() {
+  canvasPointerId = null;
+  sprayPointerId = null;
+  retractPointerId = null;
   pointer.down = false;
   rightMouseHeld = false;
   retractBtnHeld = false;
@@ -352,7 +368,7 @@ function updateHUD() {
   const level = currentLevel();
   if (dom.levelPill && level) {
     const title = level.title || level.name || '';
-    dom.levelPill.textContent = `Niv. ${level.id}/${LEVELS.length}${title ? ' · ' + title : ''}`;
+    dom.levelPill.textContent = `Niv. ${level.id}/${activeLevels.length}${title ? ' · ' + title : ''}`;
   }
 
   const prog = clamp(getFluidExitProgress(fluid), 0, 1);
@@ -390,7 +406,7 @@ function updateHUD() {
 }
 
 function loadLevel(index) {
-  currentLevelIndex = clamp(index, 0, LEVELS.length - 1);
+  currentLevelIndex = clamp(index, 0, activeLevels.length - 1);
   const level = currentLevel();
 
   if (!isToolUnlocked(getTool(activeToolId))) {
@@ -475,15 +491,17 @@ function startEatSequence() {
 
 function triggerEatChompStep() {
   if (phase !== 'eat') return;
+  const mascot = activeLayout.mascotPos;
+  const popupY = activeLayout.floorY - 79;
   mascotState = 'eating';
   if (!eatSequence) {
     eatSequence = { chompsDone: 1, timer: 0.28, burping: false };
     audio.playChomp();
-    addPopup(MASCOT_POS.x, 86, 'MIAM !', '#f97316', 0.7);
+    addPopup(mascot.x, popupY, 'MIAM !', '#f97316', 0.7);
   } else if (!eatSequence.burping) {
     eatSequence.chompsDone += 1;
     audio.playChomp();
-    addPopup(MASCOT_POS.x, 86, 'MIAM !', '#f97316', 0.7);
+    addPopup(mascot.x, popupY, 'MIAM !', '#f97316', 0.7);
     if (eatSequence.chompsDone >= 3) {
       eatSequence.burping = true;
       eatSequence.timer = 0.3;
@@ -501,8 +519,8 @@ function enterPhase2Clog() {
   setVisible(dom.flushPrompt, true);
 
   phase2Poop = {
-    x: BOWL_DRAIN.x,
-    y: 58,
+    x: activeLayout.bowlDrain.x,
+    y: activeLayout.floorY - 107,
     vy: 0,
     scale: 1,
     rot: 0,
@@ -531,7 +549,7 @@ function finishPhase2Solidify() {
   snake.reset();
   audio.playClogSolidify();
   shake = 1.0;
-  addPopup(BOWL_DRAIN.x, 206, 'CRAC ! BOUCHÉ ! 🚨', '#ef4444', 1.5, 1.12);
+  addPopup(activeLayout.bowlDrain.x, activeLayout.floorY + 41, 'CRAC ! BOUCHÉ ! 🚨', '#ef4444', 1.5, 1.12);
   phase2Poop = null;
   setVisible(dom.flushPrompt, false);
   phase = 'dig';
@@ -555,7 +573,7 @@ function skipIntroToDig() {
   mascotState = 'idle';
   elapsedSec = 0;
   updateSnakeTip();
-  addPopup(BOWL_DRAIN.x, 206, 'AU BOULOT ! 🔧', '#38bdf8', 1.1);
+  addPopup(activeLayout.bowlDrain.x, activeLayout.floorY + 41, 'AU BOULOT ! 🔧', '#38bdf8', 1.1);
   updateHUD();
 }
 
@@ -570,7 +588,7 @@ function triggerTestFlush() {
   }
   const drainOpen = fluid.drainOpen !== undefined ? Boolean(fluid.drainOpen) : true;
   fluid.syncFromTerrain(terrain, drainOpen);
-  addPopup(BOWL_DRAIN.x, 82, 'PLOUF ! 🌊', '#38bdf8', 0.9);
+  addPopup(activeLayout.bowlDrain.x, activeLayout.floorY - 83, 'PLOUF ! 🌊', '#38bdf8', 0.9);
 }
 
 function enterVictory() {
@@ -590,7 +608,7 @@ function enterVictory() {
 
   const prevStars = save.stars[level.id] || 0;
   save.stars[level.id] = Math.max(prevStars, stars);
-  const nextLevelId = Math.min(LEVELS.length, level.id + 1);
+  const nextLevelId = Math.min(activeLevels.length, level.id + 1);
   const prevUnlocked = save.unlockedLevel;
   save.unlockedLevel = Math.max(save.unlockedLevel, nextLevelId);
   persistSave(save);
@@ -623,7 +641,7 @@ function enterVictory() {
   }
 
   if (dom.btnNextLevel) {
-    const hasNext = currentLevelIndex < LEVELS.length - 1;
+    const hasNext = currentLevelIndex < activeLevels.length - 1;
     setVisible(dom.btnNextLevel, hasNext);
   }
 
@@ -635,7 +653,7 @@ function renderLevelsModal() {
   if (!dom.levelsGrid) return;
   dom.levelsGrid.innerHTML = '';
 
-  LEVELS.forEach((lvl, idx) => {
+  activeLevels.forEach((lvl, idx) => {
     const unlocked = save.unlockAll || lvl.id <= save.unlockedLevel;
     const stars = save.stars[lvl.id] || 0;
     const card = document.createElement('button');
@@ -786,7 +804,7 @@ function stepFixed(dt) {
       if (!eatSequence.burping) {
         eatSequence.chompsDone += 1;
         audio.playChomp();
-        addPopup(MASCOT_POS.x, 86, 'MIAM !', '#f97316', 0.65);
+        addPopup(activeLayout.mascotPos.x, activeLayout.floorY - 79, 'MIAM !', '#f97316', 0.65);
         if (eatSequence.chompsDone >= 3) {
           eatSequence.burping = true;
           eatSequence.timer = 0.34;
@@ -795,7 +813,7 @@ function stepFixed(dt) {
         }
       } else {
         audio.playBurp();
-        addPopup(MASCOT_POS.x, 78, 'BURP ! 😋', '#eab308', 0.95);
+        addPopup(activeLayout.mascotPos.x, activeLayout.floorY - 87, 'BURP ! 😋', '#eab308', 0.95);
         enterPhase2Clog();
       }
     }
@@ -803,17 +821,19 @@ function stepFixed(dt) {
 
   // Phase 2: Clog animation
   if (phase === 'clog' && phase2Poop) {
+    const landY = activeLayout.floorY - 39;
+    const vanishY = activeLayout.floorY + 45;
     if (!phase2Poop.racing) {
       if (!phase2Poop.landed) {
         phase2Poop.vy += 680 * dt;
         phase2Poop.y += phase2Poop.vy * dt;
-        if (phase2Poop.y >= 126) {
-          phase2Poop.y = 126;
+        if (phase2Poop.y >= landY) {
+          phase2Poop.y = landY;
           phase2Poop.vy = 0;
           phase2Poop.landed = true;
           phase2Poop.squish = 1.0;
           audio.playPlouf(0.85);
-          addPopup(BOWL_DRAIN.x, 92, 'PLOUF ! 💩', '#a16207', 0.9);
+          addPopup(activeLayout.bowlDrain.x, activeLayout.floorY - 73, 'PLOUF ! 💩', '#a16207', 0.9);
         }
       } else {
         phase2Poop.squish = Math.max(0, phase2Poop.squish - dt * 4);
@@ -828,7 +848,7 @@ function stepFixed(dt) {
       phase2Poop.y += phase2Poop.vy * dt;
       phase2Poop.scale = Math.max(0.55, phase2Poop.scale - dt * 1.1);
       phase2Poop.rot += dt * 7;
-      if (phase2Poop.y >= 210) {
+      if (phase2Poop.y >= vanishY) {
         finishPhase2Solidify();
       }
     }
@@ -999,14 +1019,14 @@ function gameLoop(now) {
   requestAnimationFrame(gameLoop);
 }
 
-// --- Input & Event Wiring ---
+// --- Input & Multi-Touch Event Wiring ---
 
 function updatePointerCoords(e) {
   const w = renderer.screenToWorld(e.clientX, e.clientY);
   pointer.prevX = pointer.x;
   pointer.prevY = pointer.y;
-  pointer.x = w.x;
-  pointer.y = w.y;
+  pointer.x = clamp(w.x, 0, activeLayout.worldW);
+  pointer.y = clamp(w.y, 0, activeLayout.worldH);
   pointer.vx = (pointer.x - pointer.prevX) / FIXED_DT;
   pointer.vy = (pointer.y - pointer.prevY) / FIXED_DT;
 }
@@ -1017,7 +1037,15 @@ if (dom.canvas) {
   });
 
   dom.canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse' && canvasPointerId !== null && canvasPointerId !== e.pointerId) {
+      return;
+    }
+
     audio.ensureContext();
+    if (e.pointerType === 'touch') {
+      isTouchDevice = true;
+    }
+
     pointer.inside = true;
     updatePointerCoords(e);
 
@@ -1025,8 +1053,10 @@ if (dom.canvas) {
       rightMouseHeld = true;
       syncCompositeInputs();
     } else {
-      const distToHandle = Math.hypot(pointer.x - HANDLE_POS.x, pointer.y - HANDLE_POS.y);
-      if (distToHandle <= HANDLE_R) {
+      const hp = activeLayout.handlePos || { x: 114, y: 112, r: 18 };
+      const hitR = e.pointerType === 'touch' ? Math.max(hp.r || 18, 28) : (hp.r || 18);
+      const distToHandle = Math.hypot(pointer.x - hp.x, pointer.y - hp.y);
+      if (distToHandle <= hitR) {
         if (phase === 'clog') {
           triggerPhase2Flush();
         } else if (phase === 'dig') {
@@ -1034,6 +1064,7 @@ if (dom.canvas) {
         }
         return;
       }
+      canvasPointerId = e.pointerId;
       pointer.down = true;
     }
 
@@ -1047,30 +1078,65 @@ if (dom.canvas) {
   });
 
   dom.canvas.addEventListener('pointermove', (e) => {
+    if (canvasPointerId !== null && e.pointerId !== canvasPointerId) return;
+    if (e.pointerType === 'touch' && canvasPointerId === null) return;
     pointer.inside = true;
     updatePointerCoords(e);
   });
 
-  dom.canvas.addEventListener('pointerleave', () => {
-    pointer.inside = false;
+  dom.canvas.addEventListener('pointerleave', (e) => {
+    if (canvasPointerId === null || e.pointerId === canvasPointerId) {
+      if (!pointer.down) {
+        pointer.inside = false;
+      }
+    }
   });
 }
 
 window.addEventListener('pointerup', (e) => {
   if (e.button === 2) {
     rightMouseHeld = false;
-  } else if (e.button === 0) {
+  }
+  if (e.pointerId === canvasPointerId) {
+    canvasPointerId = null;
+    pointer.down = false;
+    if (e.pointerType === 'touch') {
+      pointer.inside = false;
+    }
+  } else if (e.pointerType === 'mouse' && e.button === 0) {
     pointer.down = false;
   }
-  if (!e.buttons) {
+  if (e.pointerId === sprayPointerId) {
+    sprayPointerId = null;
+    sprayBtnHeld = false;
+  }
+  if (e.pointerId === retractPointerId) {
+    retractPointerId = null;
+    retractBtnHeld = false;
+  }
+  if (e.pointerType === 'mouse' && !e.buttons) {
     pointer.down = false;
     rightMouseHeld = false;
   }
   syncCompositeInputs();
 });
 
-window.addEventListener('pointercancel', () => {
-  pointer.down = false;
+window.addEventListener('pointercancel', (e) => {
+  if (e.pointerId === canvasPointerId || canvasPointerId === null) {
+    canvasPointerId = null;
+    pointer.down = false;
+    if (e.pointerType === 'touch') {
+      pointer.inside = false;
+    }
+  }
+  if (e.pointerId === sprayPointerId) {
+    sprayPointerId = null;
+    sprayBtnHeld = false;
+  }
+  if (e.pointerId === retractPointerId) {
+    retractPointerId = null;
+    retractBtnHeld = false;
+  }
   rightMouseHeld = false;
   syncCompositeInputs();
 });
@@ -1083,41 +1149,79 @@ if (dom.btnRetract) {
   const startRetractBtn = (e) => {
     e.preventDefault();
     audio.ensureContext();
+    if (e.pointerType === 'touch') isTouchDevice = true;
+    if (retractPointerId !== null && retractPointerId !== e.pointerId) return;
+    retractPointerId = e.pointerId;
+    if (dom.btnRetract.setPointerCapture) {
+      try {
+        dom.btnRetract.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic event errors
+      }
+    }
     retractBtnHeld = true;
     syncCompositeInputs();
   };
   const stopRetractBtn = (e) => {
     if (e && e.cancelable) e.preventDefault();
+    if (e && retractPointerId !== null && e.pointerId !== retractPointerId) return;
+    retractPointerId = null;
     retractBtnHeld = false;
     syncCompositeInputs();
   };
   dom.btnRetract.addEventListener('pointerdown', startRetractBtn);
   dom.btnRetract.addEventListener('pointerup', stopRetractBtn);
-  dom.btnRetract.addEventListener('pointerleave', stopRetractBtn);
   dom.btnRetract.addEventListener('pointercancel', stopRetractBtn);
+  dom.btnRetract.addEventListener('lostpointercapture', stopRetractBtn);
 }
 
 if (dom.btnSpray) {
   const startSprayBtn = (e) => {
     e.preventDefault();
     audio.ensureContext();
+    if (e.pointerType === 'touch') isTouchDevice = true;
+    if (sprayPointerId !== null && sprayPointerId !== e.pointerId) return;
+    sprayPointerId = e.pointerId;
+    if (dom.btnSpray.setPointerCapture) {
+      try {
+        dom.btnSpray.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic event errors
+      }
+    }
     sprayBtnHeld = true;
     syncCompositeInputs();
   };
   const stopSprayBtn = (e) => {
     if (e && e.cancelable) e.preventDefault();
+    if (e && sprayPointerId !== null && e.pointerId !== sprayPointerId) return;
+    sprayPointerId = null;
     sprayBtnHeld = false;
     syncCompositeInputs();
   };
   dom.btnSpray.addEventListener('pointerdown', startSprayBtn);
   dom.btnSpray.addEventListener('pointerup', stopSprayBtn);
-  dom.btnSpray.addEventListener('pointerleave', stopSprayBtn);
   dom.btnSpray.addEventListener('pointercancel', stopSprayBtn);
+  dom.btnSpray.addEventListener('lostpointercapture', stopSprayBtn);
 }
 
-window.addEventListener('resize', () => {
-  renderer.resize();
-});
+function handleViewportChange() {
+  const nextLayout = isPortraitViewport() ? PORTRAIT_LAYOUT : LANDSCAPE_LAYOUT;
+  if (nextLayout.mode !== activeLayout.mode) {
+    activeLayout = nextLayout;
+    activeLevels = getLevelsForLayout(activeLayout);
+    terrain.setLayout(activeLayout);
+    fluid.setLayout(activeLayout);
+    snake.setLayout(activeLayout);
+    renderer.setLayout(activeLayout);
+    loadLevel(currentLevelIndex);
+  } else {
+    renderer.resize();
+  }
+}
+
+window.addEventListener('resize', handleViewportChange);
+window.addEventListener('orientationchange', handleViewportChange);
 
 dom.btnEat?.addEventListener('click', startEatSequence);
 dom.btnSkipIntro?.addEventListener('click', skipIntroToDig);
@@ -1136,7 +1240,7 @@ dom.btnReplay?.addEventListener('click', () => {
 
 dom.btnNextLevel?.addEventListener('click', () => {
   audio.ensureContext();
-  if (currentLevelIndex < LEVELS.length - 1) {
+  if (currentLevelIndex < activeLevels.length - 1) {
     loadLevel(currentLevelIndex + 1);
   }
 });

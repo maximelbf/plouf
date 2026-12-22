@@ -1,12 +1,6 @@
-import { GRID_W, GRID_H, CELL_SIZE, TOOLS, SNAKE_ANCHOR, REEL_POS } from './levels_v3.js';
+import { LANDSCAPE_LAYOUT, TOOLS } from './levels_v3.js';
 
-const THROAT_ANCHORS = [
-  { x: SNAKE_ANCHOR?.x ?? 172, y: SNAKE_ANCHOR?.y ?? 118 },
-  { x: SNAKE_ANCHOR?.x ?? 172, y: (SNAKE_ANCHOR?.y ?? 118) + 14 },
-  { x: SNAKE_ANCHOR?.x ?? 172, y: (SNAKE_ANCHOR?.y ?? 118) + 28 },
-  { x: SNAKE_ANCHOR?.x ?? 172, y: (SNAKE_ANCHOR?.y ?? 118) + 42 },
-  { x: SNAKE_ANCHOR?.x ?? 172, y: (SNAKE_ANCHOR?.y ?? 118) + 56 },
-];
+const THROAT_ANCHOR_OFFSETS = [0, 14, 28, 42, 56];
 
 const SLIDE_ANGLES_RAD = [18, -18, 36, -36, 54, -54, 72, -72, 88, -88, 102, -102].map(
   (deg) => (deg * Math.PI) / 180
@@ -30,28 +24,49 @@ function getToolDef(toolId) {
  * spray tools (`destop`, `jet`) only spray when `pointer.sprayActive === true`.
  */
 export class PlumberSnakeV3 {
-  constructor() {
-    this.anchor = { x: THROAT_ANCHORS[0].x, y: THROAT_ANCHORS[0].y };
-    this.reelPos = { x: REEL_POS?.x ?? 228, y: REEL_POS?.y ?? 148 };
-
+  constructor(layout = LANDSCAPE_LAYOUT) {
     this.nodes = [];
     this.segLen = 7;
-    this.maxNodes = 260;
-    this.maxLength = (this.maxNodes - THROAT_ANCHORS.length) * this.segLen;
+    this.maxLength = 1600;
+    this.maxNodes = Math.ceil(this.maxLength / this.segLen) + THROAT_ANCHOR_OFFSETS.length;
 
     this.headingX = 0;
     this.headingY = 1;
     this.dirX = 0;
     this.dirY = 1;
     this.headAngle = Math.PI * 0.5;
-    this.aimX = this.anchor.x;
-    this.aimY = this.anchor.y + 80;
+    this.aimX = 172;
+    this.aimY = 198;
 
     this.isRetracting = false;
     this.isSpraying = false;
     this.isWorking = false;
     this.resisted = false;
     this.vibration = 0;
+
+    this.setLayout(layout);
+  }
+
+  setLayout(layout = LANDSCAPE_LAYOUT) {
+    this.layout = layout || LANDSCAPE_LAYOUT;
+    this.worldW = this.layout.worldW ?? 800;
+    this.worldH = this.layout.worldH ?? 560;
+    this.gridW = this.layout.gridW ?? 400;
+    this.gridH = this.layout.gridH ?? 280;
+    this.cellSize = this.layout.cellSize ?? 2;
+    this.floorY = this.layout.floorY ?? 165;
+
+    this.anchorX = this.layout.snakeAnchor?.x ?? 172;
+    this.anchorY = this.layout.snakeAnchor?.y ?? 118;
+    this.reelX = this.layout.reelPos?.x ?? 228;
+    this.reelY = this.layout.reelPos?.y ?? 148;
+
+    this.anchor = { x: this.anchorX, y: this.anchorY };
+    this.reelPos = { x: this.reelX, y: this.reelY };
+    this.throatAnchors = THROAT_ANCHOR_OFFSETS.map((dy) => ({
+      x: this.anchorX,
+      y: this.anchorY + dy,
+    }));
 
     this.reset();
   }
@@ -76,14 +91,14 @@ export class PlumberSnakeV3 {
   }
 
   reset() {
-    this.nodes = THROAT_ANCHORS.map((p) => ({ x: p.x, y: p.y }));
+    this.nodes = this.throatAnchors.map((p) => ({ x: p.x, y: p.y }));
     this.headingX = 0;
     this.headingY = 1;
     this.dirX = 0;
     this.dirY = 1;
     this.headAngle = Math.PI * 0.5;
-    this.aimX = this.anchor.x;
-    this.aimY = this.anchor.y + 80;
+    this.aimX = this.anchorX;
+    this.aimY = this.anchorY + 80;
 
     this.isRetracting = false;
     this.isSpraying = false;
@@ -103,7 +118,7 @@ export class PlumberSnakeV3 {
     const stepDt = Math.min(Math.max(0, dt), 0.05);
     let rem = speed * stepDt;
 
-    while (rem > 0 && this.nodes.length > THROAT_ANCHORS.length) {
+    while (rem > 0 && this.nodes.length > this.throatAnchors.length) {
       const head = this.nodes[this.nodes.length - 1];
       const prev = this.nodes[this.nodes.length - 2];
       const dx = prev.x - head.x;
@@ -125,14 +140,14 @@ export class PlumberSnakeV3 {
   }
 
   _pinThroatNodes() {
-    for (let i = 0; i < THROAT_ANCHORS.length && i < this.nodes.length; i++) {
-      this.nodes[i].x = THROAT_ANCHORS[i].x;
-      this.nodes[i].y = THROAT_ANCHORS[i].y;
+    for (let i = 0; i < this.throatAnchors.length && i < this.nodes.length; i++) {
+      this.nodes[i].x = this.throatAnchors[i].x;
+      this.nodes[i].y = this.throatAnchors[i].y;
     }
   }
 
   _updateHeadingFromTail() {
-    if (this.nodes.length <= THROAT_ANCHORS.length) {
+    if (this.nodes.length <= this.throatAnchors.length) {
       this.headingX = 0;
       this.headingY = 1;
       this.dirX = 0;
@@ -162,32 +177,37 @@ export class PlumberSnakeV3 {
   }
 
   _canGo(terrain, x, y) {
-    if (y < 170) return false;
+    const minPipeY = this.floorY + 5;
+    if (y < minPipeY || x < 0 || x > this.worldW || y > this.worldH) return false;
+    const cellSize = terrain?.cellSize ?? this.cellSize;
     const probe = 2.5;
     return (
-      terrain.isCellOpen(Math.floor(x / CELL_SIZE), Math.floor(y / CELL_SIZE)) &&
-      terrain.isCellOpen(Math.floor((x - probe) / CELL_SIZE), Math.floor(y / CELL_SIZE)) &&
-      terrain.isCellOpen(Math.floor((x + probe) / CELL_SIZE), Math.floor(y / CELL_SIZE)) &&
-      terrain.isCellOpen(Math.floor(x / CELL_SIZE), Math.floor((y - probe) / CELL_SIZE)) &&
-      terrain.isCellOpen(Math.floor(x / CELL_SIZE), Math.floor((y + probe) / CELL_SIZE))
+      terrain.isCellOpen(Math.floor(x / cellSize), Math.floor(y / cellSize)) &&
+      terrain.isCellOpen(Math.floor((x - probe) / cellSize), Math.floor(y / cellSize)) &&
+      terrain.isCellOpen(Math.floor((x + probe) / cellSize), Math.floor(y / cellSize)) &&
+      terrain.isCellOpen(Math.floor(x / cellSize), Math.floor((y - probe) / cellSize)) &&
+      terrain.isCellOpen(Math.floor(x / cellSize), Math.floor((y + probe) / cellSize))
     );
   }
 
   _hasClogNear(terrain, wx, wy, radius) {
     if (terrain.getWorldMaterialAt && terrain.getWorldMaterialAt(wx, wy) > 0) return true;
+    const gridW = terrain?.gridW ?? this.gridW;
+    const gridH = terrain?.gridH ?? this.gridH;
+    const cellSize = terrain?.cellSize ?? this.cellSize;
     const r = radius * 0.75;
     const rSq = r * r;
-    const minGx = Math.max(0, Math.floor((wx - r) / CELL_SIZE));
-    const maxGx = Math.min(GRID_W - 1, Math.ceil((wx + r) / CELL_SIZE));
-    const minGy = Math.max(0, Math.floor((wy - r) / CELL_SIZE));
-    const maxGy = Math.min(GRID_H - 1, Math.ceil((wy + r) / CELL_SIZE));
+    const minGx = Math.max(0, Math.floor((wx - r) / cellSize));
+    const maxGx = Math.min(gridW - 1, Math.ceil((wx + r) / cellSize));
+    const minGy = Math.max(0, Math.floor((wy - r) / cellSize));
+    const maxGy = Math.min(gridH - 1, Math.ceil((wy + r) / cellSize));
 
     for (let gy = minGy; gy <= maxGy; gy++) {
-      const cy = (gy + 0.5) * CELL_SIZE;
+      const cy = (gy + 0.5) * cellSize;
       const dy = cy - wy;
-      const row = gy * GRID_W;
+      const row = gy * gridW;
       for (let gx = minGx; gx <= maxGx; gx++) {
-        const cx = (gx + 0.5) * CELL_SIZE;
+        const cx = (gx + 0.5) * cellSize;
         const dx = cx - wx;
         if (dx * dx + dy * dy <= rSq && terrain.mat[row + gx] > 0) {
           return true;
@@ -201,6 +221,11 @@ export class PlumberSnakeV3 {
     this._pinThroatNodes();
     const len = this.nodes.length;
     if (len <= 6) return;
+
+    const gridW = terrain?.gridW ?? this.gridW;
+    const gridH = terrain?.gridH ?? this.gridH;
+    const cellSize = terrain?.cellSize ?? this.cellSize;
+    const minPipeY = this.floorY + 5;
 
     for (let pass = 0; pass < 2; pass++) {
       for (let i = 4; i <= len - 3; i++) {
@@ -237,9 +262,9 @@ export class PlumberSnakeV3 {
       // Clamp interior nodes inside open pipe cells so the braided cable hugs 90° elbows cleanly
       for (let i = 5; i <= len - 2; i++) {
         const n = this.nodes[i];
-        if (n.y < 170) n.y = 170;
-        const gx = Math.floor(n.x / CELL_SIZE);
-        const gy = Math.floor(n.y / CELL_SIZE);
+        if (n.y < minPipeY) n.y = minPipeY;
+        const gx = Math.floor(n.x / cellSize);
+        const gy = Math.floor(n.y / cellSize);
         if (terrain.isCellOpen(gx, gy)) continue;
 
         let bestDistSq = Infinity;
@@ -247,13 +272,13 @@ export class PlumberSnakeV3 {
         let bestY = n.y;
         for (let oy = -5; oy <= 5; oy++) {
           const ngy = gy + oy;
-          if (ngy < 0 || ngy >= GRID_H) continue;
+          if (ngy < 0 || ngy >= gridH) continue;
           for (let ox = -5; ox <= 5; ox++) {
             const ngx = gx + ox;
-            if (ngx < 0 || ngx >= GRID_W) continue;
+            if (ngx < 0 || ngx >= gridW) continue;
             if (terrain.isCellOpen(ngx, ngy)) {
-              const cx = (ngx + 0.5) * CELL_SIZE;
-              const cy = (ngy + 0.5) * CELL_SIZE;
+              const cx = (ngx + 0.5) * cellSize;
+              const cy = (ngy + 0.5) * cellSize;
               const dSq = (cx - n.x) * (cx - n.x) + (cy - n.y) * (cy - n.y);
               if (dSq < bestDistSq) {
                 bestDistSq = dSq;

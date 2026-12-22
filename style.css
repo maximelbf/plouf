@@ -37,6 +37,7 @@ body {
   width: 100vw;
   height: 100vh;
   height: 100dvh;
+  overflow: hidden;
 }
 
 /* --- TOP HUD --- */
@@ -45,7 +46,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 16px;
+  padding: max(8px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
   background: var(--panel-bg);
   border-bottom: 3px solid var(--panel-border);
   z-index: 20;
@@ -195,11 +196,21 @@ body {
   justify-content: center;
 }
 
+#game-canvas,
+#btn-spray,
+#btn-retract,
+#btn-flush,
+.tool-btn {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
 #game-canvas {
   display: block;
   width: 100%;
   height: 100%;
-  touch-action: none;
   cursor: crosshair;
 }
 
@@ -520,7 +531,7 @@ body {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  padding: 10px 14px;
+  padding: 10px max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
   background: var(--panel-bg);
   border-top: 3px solid var(--panel-border);
   z-index: 20;
@@ -758,7 +769,7 @@ body {
 
 @media (max-width: 960px) {
   .brand-text .subtitle { display: none; }
-  .hud-top { padding: 7px 10px; gap: 8px; }
+  .hud-top { padding: max(7px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 7px max(10px, env(safe-area-inset-left)); gap: 8px; }
   .pill { padding: 4px 9px; font-size: 12px; }
   .flow-bar { width: 52px; }
   .tool-btn { min-width: 58px; height: 52px; padding: 3px 6px; }
@@ -770,4 +781,237 @@ body {
   .dock { justify-content: flex-start; }
   #flush-prompt { flex-direction: column; border-radius: 18px; text-align: center; }
   .snake-tip { font-size: 11px; padding: 5px 11px; }
+}
+
+@media (max-width: 760px) {
+  .hud-top {
+    flex-wrap: wrap;
+    padding: calc(5px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) 5px calc(8px + env(safe-area-inset-left));
+    gap: 5px 6px;
+  }
+
+  .brand {
+    order: 1;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .brand-icon {
+    font-size: 22px;
+  }
+
+  .brand-text h1 {
+    font-size: 16px;
+  }
+
+  .brand-text .subtitle {
+    display: none;
+  }
+
+  .top-actions {
+    order: 2;
+    gap: 5px;
+    margin-left: auto;
+  }
+
+  .icon-btn {
+    width: 34px;
+    height: 34px;
+    font-size: 15px;
+    border-radius: 10px;
+  }
+
+  .mode-link {
+    height: 34px;
+    padding: 0 8px;
+    gap: 3px;
+    font-size: 12px;
+    border-radius: 10px;
+  }
+
+  .status-pills {
+    order: 3;
+    flex: 1 0 100%;
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    gap: 4px;
+    overflow: hidden;
+  }
+
+  .pill {
+    padding: 3px 7px;
+    gap: 4px;
+    font-size: 11px;
+    border-width: 2px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #level-pill {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .flow-bar {
+    width: 36px;
+    height: 10px;
+  }
+
+  .pill-fps {
+    min-width: 48px;
+    flex-shrink: 0;
+  }
+
+  .snake-tip {
+    top: 6px;
+    padding: 4px 10px;
+    font-size: 11px;
+    line-height: 1.25;
+    white-space: normal;
+    text-align: center;
+    max-width: calc(100% - 16px);
+    border-radius: 14px;
+  }
+
+  #flush-prompt {
+    bottom: 8px;
+    padding: 7px 12px;
+    gap: 8px;
+    max-width: calc(100% - 16px);
+    border-radius: 16px;
+  }
+
+  .flush-prompt-text {
+    font-size: 12.5px;
+    white-space: normal;
+  }
+
+  #eat-card {
+    width: min(400px, calc(100vw - 20px));
+    padding: 14px;
+    border-radius: 20px;
+  }
+
+  #eat-meal-name {
+    font-size: 18px;
+  }
+
+  .eat-plate {
+    min-height: 58px;
+    margin: 8px auto;
+    padding: 8px 12px;
+    gap: 10px;
+    font-size: 30px;
+  }
+
+  .eat-badges {
+    margin-bottom: 12px;
+  }
+
+  .modal-backdrop {
+    padding: 10px;
+  }
+
+  .modal-card {
+    width: min(420px, calc(100vw - 20px));
+    padding: 16px 14px;
+    border-radius: 20px;
+  }
+
+  .levels-card {
+    width: min(460px, calc(100vw - 20px));
+    max-height: 88%;
+  }
+
+  .modal-title {
+    font-size: 19px;
+  }
+
+  #levels-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .level-tile {
+    padding: 8px 9px;
+    border-radius: 13px;
+  }
+
+  .dock {
+    flex-wrap: wrap;
+    justify-content: stretch;
+    align-items: stretch;
+    gap: 6px;
+    padding: 6px calc(8px + env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left));
+    overflow-x: visible;
+  }
+
+  #tool-bar {
+    flex: 1 0 100%;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 4px;
+  }
+
+  #tool-bar .tool-btn {
+    min-width: 0;
+    width: 100%;
+    height: 44px;
+    min-height: 44px;
+    padding: 2px;
+    border-radius: 11px;
+  }
+
+  #tool-bar .btn-emoji {
+    font-size: 18px;
+    line-height: 1;
+  }
+
+  #tool-bar .btn-label {
+    font-size: 10px;
+    line-height: 1.05;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #btn-spray,
+  #btn-retract {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 46px;
+    min-height: 44px;
+    padding: 3px 6px;
+    flex-direction: row;
+    gap: 5px;
+    border-radius: 12px;
+  }
+
+  #btn-spray .btn-emoji,
+  #btn-retract .btn-emoji {
+    font-size: 18px;
+  }
+
+  #btn-spray .btn-label,
+  #btn-retract .btn-label {
+    font-size: 11px;
+    margin-top: 0;
+  }
+
+  #btn-flush {
+    flex: 1.15 1 0;
+    min-width: 0;
+    height: 46px;
+    min-height: 44px;
+    padding: 0 10px;
+    font-size: 13.5px;
+    justify-content: center;
+    border-radius: 12px;
+  }
+
+  .dock-divider,
+  .mat-legend {
+    display: none;
+  }
 }

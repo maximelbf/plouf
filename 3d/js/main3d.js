@@ -72,6 +72,15 @@ let pourJetIntensity = 0;
 let pourAudioCooldown = 0;
 let overflowPopupShown = false;
 
+const activeCanvasPointers = new Set();
+let canvasPointerId = null;
+let fillPointerId = null;
+
+const isTouchDevice = window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+if (isTouchDevice && hintToast) {
+  hintToast.textContent = '👆 1 doigt : attraper/lancer • 2 doigts : tourner/zoomer la caméra 3D !';
+}
+
 function clearPourAndOverflowState() {
   pouringHold = false;
   pourBurstTimer = 0;
@@ -214,6 +223,17 @@ canvas.addEventListener('pointerdown', (e) => {
   // Let OrbitControls handle right-click / middle-click camera orbiting & zooming
   if (e.pointerType === 'mouse' && e.button !== 0) return;
 
+  activeCanvasPointers.add(e.pointerId);
+  if (activeCanvasPointers.size >= 2) {
+    // 2+ fingers: yield to OrbitControls for pinch/orbit
+    entities.releaseGrab();
+    stageEl.classList.remove('grabbing');
+    pointer.down = false;
+    canvasPointerId = null;
+    return;
+  }
+
+  canvasPointerId = e.pointerId;
   audio.ensureContext();
   dismissHint();
   updatePointerPos(e);
@@ -242,6 +262,8 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 canvas.addEventListener('pointermove', (e) => {
+  if (activeCanvasPointers.size >= 2) return;
+  if (e.pointerType === 'touch' && e.pointerId !== canvasPointerId) return;
   // Keep tracking pointer when moving over canvas (unless right-button orbiting)
   if ((e.buttons & 2) === 0 && (e.buttons & 4) === 0) {
     updatePointerPos(e);
@@ -250,6 +272,27 @@ canvas.addEventListener('pointermove', (e) => {
 
 const onPointerUp = (e) => {
   if (e && e.pointerType === 'mouse' && e.button !== 0) return;
+  if (e && e.pointerId !== undefined) {
+    activeCanvasPointers.delete(e.pointerId);
+    if (e.pointerId === fillPointerId) {
+      if (btnFill && btnFill.hasPointerCapture?.(e.pointerId)) {
+        try {
+          btnFill.releasePointerCapture(e.pointerId);
+        } catch { /* ignore */ }
+      }
+      fillPointerId = null;
+      pouringHold = false;
+    }
+    if (e.pointerId === canvasPointerId || activeCanvasPointers.size === 0) {
+      if (e.pointerId === canvasPointerId) canvasPointerId = null;
+      pointer.down = false;
+      entities.releaseGrab();
+      stageEl.classList.remove('grabbing');
+    }
+    return;
+  }
+  canvasPointerId = null;
+  fillPointerId = null;
   pointer.down = false;
   pouringHold = false;
   entities.releaseGrab();
@@ -259,7 +302,13 @@ const onPointerUp = (e) => {
 window.addEventListener('pointerup', onPointerUp);
 window.addEventListener('pointercancel', onPointerUp);
 window.addEventListener('blur', () => {
+  activeCanvasPointers.clear();
+  canvasPointerId = null;
+  fillPointerId = null;
+  pointer.down = false;
   pouringHold = false;
+  entities.releaseGrab();
+  stageEl.classList.remove('grabbing');
 });
 
 // --- UI Button Wiring ---
@@ -295,6 +344,11 @@ if (btnFill) {
   btnFill.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
+    if (fillPointerId !== null && e.pointerId !== fillPointerId) return;
+    fillPointerId = e.pointerId;
+    try {
+      btnFill.setPointerCapture(e.pointerId);
+    } catch { /* ignore */ }
     startPouring();
   });
 }

@@ -73,6 +73,13 @@ let pourBurstTimer = 0;
 let pourJetIntensity = 0;
 let lastPourSoundTime = 0;
 let overflowPopupShown = false;
+let canvasPointerId = null;
+let fillPointerId = null;
+
+const isTouchDevice = window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+if (isTouchDevice && hintToast) {
+  hintToast.textContent = '👆 Glisse pour attraper/lancer les cacas • Touche la poignée pour la chasse !';
+}
 
 function dismissHint() {
   if (!interacted) {
@@ -229,7 +236,11 @@ function updatePointerPos(e) {
 
 canvas.addEventListener('pointerdown', (e) => {
   e.preventDefault();
-  canvas.setPointerCapture(e.pointerId);
+  if (canvasPointerId !== null) return;
+  canvasPointerId = e.pointerId;
+  try {
+    canvas.setPointerCapture(e.pointerId);
+  } catch { /* ignore */ }
   audio.ensureContext();
   dismissHint();
   updatePointerPos(e);
@@ -258,15 +269,22 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 canvas.addEventListener('pointermove', (e) => {
+  if (canvasPointerId !== null && e.pointerId !== canvasPointerId) return;
   updatePointerPos(e);
 });
 
 const onPointerUp = (e) => {
+  if (e && e.pointerId !== undefined && canvasPointerId !== null && e.pointerId !== canvasPointerId) {
+    return;
+  }
+  canvasPointerId = null;
   pointer.down = false;
   entities.releaseGrab();
   canvas.classList.remove('grabbing');
   if (e && e.pointerId !== undefined && canvas.hasPointerCapture(e.pointerId)) {
-    canvas.releasePointerCapture(e.pointerId);
+    try {
+      canvas.releasePointerCapture(e.pointerId);
+    } catch { /* ignore */ }
   }
 };
 
@@ -295,13 +313,34 @@ btnFlush.addEventListener('click', () => {
 });
 
 const startPour = (e) => {
-  if (e) e.preventDefault();
+  if (e) {
+    e.preventDefault();
+    if (fillPointerId !== null && e.pointerId !== fillPointerId) return;
+    if (e.pointerId !== undefined) {
+      fillPointerId = e.pointerId;
+      try {
+        btnFill.setPointerCapture(e.pointerId);
+      } catch { /* ignore */ }
+    }
+  }
   audio.ensureContext();
   dismissHint();
   isPouring = true;
   pourBurstTimer = 0.45;
 };
-const stopPour = () => {
+const stopPour = (e) => {
+  if (e && e.type && e.type.startsWith('pointer')) {
+    if (fillPointerId !== null && e.pointerId !== fillPointerId) return;
+    if (e.type === 'pointerleave' && fillPointerId !== null && btnFill.hasPointerCapture?.(fillPointerId)) {
+      return;
+    }
+    if (e.pointerId !== undefined && btnFill.hasPointerCapture?.(e.pointerId)) {
+      try {
+        btnFill.releasePointerCapture(e.pointerId);
+      } catch { /* ignore */ }
+    }
+  }
+  fillPointerId = null;
   isPouring = false;
 };
 btnFill.addEventListener('pointerdown', startPour);

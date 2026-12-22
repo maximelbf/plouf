@@ -1,8 +1,17 @@
 import * as LevelsMod from './levels_v3.js';
 
-const WORLD_W = LevelsMod.WORLD_W ?? 800;
-const WORLD_H = LevelsMod.WORLD_H ?? 560;
 const TOOLS = LevelsMod.TOOLS ?? [];
+const DEFAULT_LAYOUT = LevelsMod.LANDSCAPE_LAYOUT ?? {
+  mode: 'landscape',
+  worldW: LevelsMod.WORLD_W ?? 800,
+  worldH: LevelsMod.WORLD_H ?? 560,
+  floorY: 165,
+  bowlDrain: { x: 172, y: 166 },
+  snakeAnchor: { x: 172, y: 118 },
+  reelPos: { x: 228, y: 148 },
+  handlePos: { x: 114, y: 112, r: 18 },
+  mascotPos: { x: 278, y: 165 },
+};
 
 function normalizePos(pos, fallbackX, fallbackY) {
   if (!pos) return { x: fallbackX, y: fallbackY };
@@ -10,40 +19,38 @@ function normalizePos(pos, fallbackX, fallbackY) {
   return { x: pos.x ?? fallbackX, y: pos.y ?? fallbackY };
 }
 
-const BOWL_DRAIN = normalizePos(LevelsMod.BOWL_DRAIN, 172, 166);
-const SNAKE_ANCHOR = normalizePos(LevelsMod.SNAKE_ANCHOR, 172, 118);
-const REEL_POS = normalizePos(LevelsMod.REEL_POS, 228, 148);
-const HANDLE_POS = normalizePos(LevelsMod.HANDLE_POS, 114, 112);
-const MASCOT_POS = normalizePos(LevelsMod.MASCOT_POS, 278, 165);
+function generateSoilPebbles(worldW, worldH, floorY) {
+  const count = worldH > 600 ? 56 : 44;
+  return Array.from({ length: count }, (_, i) => {
+    const s1 = Math.sin(i * 12.9898 + worldW * 0.013 + 1.23) * 43758.5453;
+    const s2 = Math.sin(i * 78.233 + worldH * 0.017 + 4.56) * 23421.631;
+    const s3 = Math.sin(i * 39.425 + floorY * 0.019 + 7.89) * 19283.412;
+    const rx = s1 - Math.floor(s1);
+    const ry = s2 - Math.floor(s2);
+    const rs = s3 - Math.floor(s3);
+    return {
+      x: 18 + rx * (worldW - 36),
+      y: floorY + 18 + ry * (worldH - floorY - 34),
+      rw: 4 + rs * 9,
+      rh: 2.5 + rs * 4.5,
+      rot: rs * Math.PI,
+      shade: i % 3 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(15,12,20,0.22)',
+    };
+  });
+}
 
-const FLOOR_Y = MASCOT_POS.y || 165;
-const TOILET_CX = BOWL_DRAIN.x || 172;
-
-const PEBBLES = Array.from({ length: 44 }, (_, i) => {
-  const s1 = Math.sin(i * 12.9898 + 1.23) * 43758.5453;
-  const s2 = Math.sin(i * 78.233 + 4.56) * 23421.631;
-  const s3 = Math.sin(i * 39.425 + 7.89) * 19283.412;
-  const rx = s1 - Math.floor(s1);
-  const ry = s2 - Math.floor(s2);
-  const rs = s3 - Math.floor(s3);
-  return {
-    x: 18 + rx * (WORLD_W - 36),
-    y: FLOOR_Y + 18 + ry * (WORLD_H - FLOOR_Y - 34),
-    rw: 4 + rs * 9,
-    rh: 2.5 + rs * 4.5,
-    rot: rs * Math.PI,
-    shade: i % 3 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(15,12,20,0.22)',
-  };
-});
-
-const ROOTS = Array.from({ length: 14 }, (_, i) => {
-  const x = 35 + i * 56 + ((i * 19) % 23);
-  return {
-    x,
-    len: 16 + ((i * 13) % 22),
-    bend: (i % 2 === 0 ? 1 : -1) * (5 + (i % 4) * 2),
-  };
-});
+function generateSoilRoots(worldW) {
+  const count = Math.max(8, Math.round(worldW / 56));
+  const step = (worldW - 50) / count;
+  return Array.from({ length: count }, (_, i) => {
+    const x = 25 + i * step + ((i * 19) % 18);
+    return {
+      x,
+      len: 16 + ((i * 13) % 22),
+      bend: (i % 2 === 0 ? 1 : -1) * (5 + (i % 4) * 2),
+    };
+  });
+}
 
 function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
@@ -86,12 +93,12 @@ function normalizePolyline(poly, defaultRadius = 22) {
   };
 }
 
-function normalizeExit(exit) {
-  if (!exit) return { x: WORLD_W - 44, y: WORLD_H - 64, radius: 26 };
+function normalizeExit(exit, worldW = 800, worldH = 560) {
+  if (!exit) return { x: worldW - 44, y: worldH - 64, radius: 26 };
   if (Array.isArray(exit)) return { x: exit[0], y: exit[1], radius: 26 };
   return {
-    x: exit.x ?? WORLD_W - 44,
-    y: exit.y ?? WORLD_H - 64,
+    x: exit.x ?? worldW - 44,
+    y: exit.y ?? worldH - 64,
     radius: exit.radius ?? exit.r ?? 26,
   };
 }
@@ -129,8 +136,9 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
 export class AdventureRendererV3 {
   /**
    * @param {HTMLCanvasElement} canvas
+   * @param {Object} layout
    */
-  constructor(canvas) {
+  constructor(canvas, layout = DEFAULT_LAYOUT) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.scale = 1;
@@ -140,25 +148,49 @@ export class AdventureRendererV3 {
 
     // World-resolution offscreen canvas for unified #liquid-goo GPU FLIP compositing
     this.rawCanvas = document.createElement('canvas');
-    this.rawCanvas.width = WORLD_W;
-    this.rawCanvas.height = WORLD_H;
     this.rawCtx = this.rawCanvas.getContext('2d');
 
     this._reelAngle = 0;
     this._reelTargetAngle = 0;
     this._prevSnakeLen = null;
 
+    this.setLayout(layout);
+  }
+
+  setLayout(layout = DEFAULT_LAYOUT) {
+    this.layout = layout || DEFAULT_LAYOUT;
+    this.worldW = this.layout.worldW ?? 800;
+    this.worldH = this.layout.worldH ?? 560;
+    this.floorY = this.layout.floorY ?? 165;
+    this.bowlDrain = normalizePos(this.layout.bowlDrain, 172, this.floorY + 1);
+    this.toiletCX = this.bowlDrain.x;
+    this.snakeAnchor = normalizePos(this.layout.snakeAnchor, 172, 118);
+    this.reelPos = normalizePos(this.layout.reelPos, 228, 148);
+    const hp = this.layout.handlePos || { x: 114, y: 112, r: 18 };
+    this.handlePos = {
+      x: hp.x ?? 114,
+      y: hp.y ?? 112,
+      r: hp.r ?? 18,
+    };
+    this.mascotPos = normalizePos(this.layout.mascotPos, 278, this.floorY);
+
+    this.rawCanvas.width = this.worldW;
+    this.rawCanvas.height = this.worldH;
+
+    this.pebbles = generateSoilPebbles(this.worldW, this.worldH, this.floorY);
+    this.roots = generateSoilRoots(this.worldW);
+
     this.resize();
   }
 
   /**
-   * Recomputes responsive fit for 800x560 world inside parent container (HiDPI capped at 2).
+   * Recomputes responsive fit for active world inside parent container (HiDPI capped at 2).
    */
   resize() {
     const parent = this.canvas.parentElement;
-    const rect = parent ? parent.getBoundingClientRect() : { width: WORLD_W, height: WORLD_H };
-    const cssW = Math.max(320, Math.floor(rect.width || WORLD_W));
-    const cssH = Math.max(240, Math.floor(rect.height || WORLD_H));
+    const rect = parent ? parent.getBoundingClientRect() : { width: this.worldW, height: this.worldH };
+    const cssW = Math.max(180, Math.floor(rect.width || this.worldW));
+    const cssH = Math.max(180, Math.floor(rect.height || this.worldH));
 
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.canvas.width = Math.round(cssW * this.dpr);
@@ -166,9 +198,9 @@ export class AdventureRendererV3 {
     this.canvas.style.width = `${cssW}px`;
     this.canvas.style.height = `${cssH}px`;
 
-    this.scale = Math.min(cssW / WORLD_W, cssH / WORLD_H);
-    this.offsetX = (cssW - WORLD_W * this.scale) * 0.5;
-    this.offsetY = (cssH - WORLD_H * this.scale) * 0.5;
+    this.scale = Math.min(cssW / this.worldW, cssH / this.worldH);
+    this.offsetX = (cssW - this.worldW * this.scale) * 0.5;
+    this.offsetY = (cssH - this.worldH * this.scale) * 0.5;
   }
 
   wx(x) {
@@ -251,13 +283,13 @@ export class AdventureRendererV3 {
       this.dpr * (this.offsetY + shakeY * this.scale)
     );
     ctx.beginPath();
-    ctx.rect(0, 0, WORLD_W, WORLD_H);
+    ctx.rect(0, 0, this.worldW, this.worldH);
     ctx.clip();
 
-    // 2. Pastel Bathroom (y = 0..165)
+    // 2. Pastel Bathroom (y = 0..floorY)
     this._drawBathroom(ctx, time);
 
-    // 3. Underground Soil Strata (y = 165..560)
+    // 3. Underground Soil Strata (y = floorY..worldH)
     this._drawUnderground(ctx, time);
 
     // 4. Architectural Labyrinthine Plumbing Pipes & Sortie Grate
@@ -272,14 +304,14 @@ export class AdventureRendererV3 {
         ctx.save();
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(terrain.canvas, 0, 0, WORLD_W, WORLD_H);
+        ctx.drawImage(terrain.canvas, 0, 0, this.worldW, this.worldH);
         ctx.restore();
       }
     }
 
     // 6. Drum Reel & Mascot
-    this._drawCableReel(ctx, REEL_POS.x, REEL_POS.y, this._reelAngle, phase, snake, activeTool);
-    this._drawMascot(ctx, MASCOT_POS.x, MASCOT_POS.y, mascotState, level, time);
+    this._drawCableReel(ctx, this.reelPos.x, this.reelPos.y, this._reelAngle, phase, snake, activeTool);
+    this._drawMascot(ctx, this.mascotPos.x, this.mascotPos.y, mascotState, level, time);
 
     // 7. Cutaway Toilet Back & Interactive Chrome Flush Handle
     this._drawToiletBack(ctx, phase, pointer, flushActive, handlePull, time);
@@ -316,29 +348,37 @@ export class AdventureRendererV3 {
   }
 
   _drawBathroom(ctx, time) {
-    const wallGrad = ctx.createLinearGradient(0, 0, 0, FLOOR_Y);
+    const worldW = this.worldW;
+    const floorY = this.floorY;
+    const isNarrow = worldW < 600;
+
+    const wallGrad = ctx.createLinearGradient(0, 0, 0, floorY);
     wallGrad.addColorStop(0, '#dffaf1');
     wallGrad.addColorStop(1, '#c8f0e4');
     ctx.fillStyle = wallGrad;
-    ctx.fillRect(0, 0, WORLD_W, FLOOR_Y);
+    ctx.fillRect(0, 0, worldW, floorY);
 
     // Subtle tile grid
     ctx.strokeStyle = 'rgba(130, 196, 178, 0.45)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    for (let x = 0; x <= WORLD_W; x += 40) {
+    for (let x = 0; x <= worldW; x += 40) {
       ctx.moveTo(x, 0);
-      ctx.lineTo(x, FLOOR_Y - 12);
+      ctx.lineTo(x, floorY - 12);
     }
-    for (let y = 0; y < FLOOR_Y - 12; y += 32) {
+    for (let y = 0; y < floorY - 12; y += 32) {
       ctx.moveTo(0, y);
-      ctx.lineTo(WORLD_W, y);
+      ctx.lineTo(worldW, y);
     }
     ctx.stroke();
 
     // Bathroom window on right side
+    const winW = isNarrow ? 74 : 108;
+    const winH = isNarrow ? 58 : 76;
+    const winX = isNarrow ? worldW - winW - 14 : 648;
+    const winY = isNarrow ? 18 : 22;
     ctx.save();
-    drawRoundedRect(ctx, 648, 22, 108, 76, 10);
+    drawRoundedRect(ctx, winX, winY, winW, winH, 10);
     ctx.fillStyle = '#e0f2fe';
     ctx.fill();
     ctx.lineWidth = 4;
@@ -348,127 +388,138 @@ export class AdventureRendererV3 {
     ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(702, 24);
-    ctx.lineTo(702, 96);
-    ctx.moveTo(650, 60);
-    ctx.lineTo(754, 60);
+    ctx.moveTo(winX + winW * 0.5, winY + 2);
+    ctx.lineTo(winX + winW * 0.5, winY + winH - 2);
+    ctx.moveTo(winX + 2, winY + winH * 0.5);
+    ctx.lineTo(winX + winW - 2, winY + winH * 0.5);
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 3;
     ctx.stroke();
     ctx.restore();
 
-    // Framed rubber-ducky picture
-    const fx = 430;
-    const fy = 22;
-    const fw = 84;
-    const fh = 64;
+    // Framed rubber-ducky picture (between mascot & window)
+    const fx = isNarrow ? 314 : 430;
+    const fy = isNarrow ? 18 : 22;
+    const fw = isNarrow ? 62 : 84;
+    const fh = isNarrow ? 48 : 64;
     ctx.save();
+    ctx.translate(fx, fy);
+    ctx.scale(fw / 84, fh / 64);
     ctx.fillStyle = 'rgba(15, 23, 42, 0.12)';
-    drawRoundedRect(ctx, fx + 3, fy + 4, fw, fh, 6);
+    drawRoundedRect(ctx, 3, 4, 84, 64, 6);
     ctx.fill();
-    drawRoundedRect(ctx, fx, fy, fw, fh, 6);
+    drawRoundedRect(ctx, 0, 0, 84, 64, 6);
     ctx.fillStyle = '#b4743e';
     ctx.fill();
     ctx.lineWidth = 2;
     ctx.strokeStyle = '#6f421d';
     ctx.stroke();
-    drawRoundedRect(ctx, fx + 7, fy + 7, fw - 14, fh - 14, 3);
+    drawRoundedRect(ctx, 7, 7, 70, 50, 3);
     ctx.fillStyle = '#bae6fd';
     ctx.fill();
     ctx.fillStyle = '#38bdf8';
-    ctx.fillRect(fx + 7, fy + 40, fw - 14, 17);
-    const duckY = fy + 36 + Math.sin(time * 2.5) * 1.2;
+    ctx.fillRect(7, 40, 70, 17);
+    const duckY = 36 + Math.sin(time * 2.5) * 1.2;
     ctx.fillStyle = '#facc15';
     ctx.beginPath();
-    ctx.ellipse(fx + 42, duckY + 2, 11, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(42, duckY + 2, 11, 7, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(fx + 49, duckY - 5, 6, 0, Math.PI * 2);
+    ctx.arc(49, duckY - 5, 6, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#f97316';
     ctx.beginPath();
-    ctx.moveTo(fx + 54, duckY - 6);
-    ctx.lineTo(fx + 61, duckY - 4);
-    ctx.lineTo(fx + 54, duckY - 2);
+    ctx.moveTo(54, duckY - 6);
+    ctx.lineTo(61, duckY - 4);
+    ctx.lineTo(54, duckY - 2);
     ctx.closePath();
     ctx.fill();
     ctx.fillStyle = '#1e293b';
     ctx.beginPath();
-    ctx.arc(fx + 51, duckY - 6.5, 1.3, 0, Math.PI * 2);
+    ctx.arc(51, duckY - 6.5, 1.3, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
-    // Toilet paper dispenser on left wall
+    // Toilet paper dispenser on left wall (dynamically positioned left of tank)
+    const tpX = Math.max(12, this.toiletCX - 136);
+    const tpY = floorY - 71;
     ctx.save();
     ctx.fillStyle = '#94a3b8';
-    ctx.fillRect(36, 94, 24, 5);
-    drawRoundedRect(ctx, 38, 96, 20, 22, 4);
+    ctx.fillRect(tpX, tpY, 24, 5);
+    drawRoundedRect(ctx, tpX + 2, tpY + 2, 20, 22, 4);
     ctx.fillStyle = '#ffffff';
     ctx.fill();
     ctx.strokeStyle = '#cbd5e1';
     ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.fillStyle = '#f1f5f9';
-    ctx.fillRect(40, 112, 16, 12);
+    ctx.fillRect(tpX + 4, tpY + 18, 16, 12);
     ctx.restore();
 
     // Baseboard
     ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(0, FLOOR_Y - 14, WORLD_W, 8);
+    ctx.fillRect(0, floorY - 14, worldW, 8);
     ctx.fillStyle = '#cbd5e1';
-    ctx.fillRect(0, FLOOR_Y - 14, WORLD_W, 2);
+    ctx.fillRect(0, floorY - 14, worldW, 2);
 
-    // Warm wooden floor line at FLOOR_Y (165)
-    const woodGrad = ctx.createLinearGradient(0, FLOOR_Y - 6, 0, FLOOR_Y + 4);
+    // Warm wooden floor line at floorY
+    const woodGrad = ctx.createLinearGradient(0, floorY - 6, 0, floorY + 4);
     woodGrad.addColorStop(0, '#e3ae74');
     woodGrad.addColorStop(0.5, '#c98849');
     woodGrad.addColorStop(1, '#8c5828');
     ctx.fillStyle = woodGrad;
-    ctx.fillRect(0, FLOOR_Y - 6, WORLD_W, 10);
+    ctx.fillRect(0, floorY - 6, worldW, 10);
 
     ctx.strokeStyle = 'rgba(92, 52, 20, 0.4)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    for (let x = 48; x < WORLD_W; x += 92) {
-      ctx.moveTo(x, FLOOR_Y - 6);
-      ctx.lineTo(x - 6, FLOOR_Y + 3);
+    for (let x = 48; x < worldW; x += 92) {
+      ctx.moveTo(x, floorY - 6);
+      ctx.lineTo(x - 6, floorY + 3);
     }
     ctx.stroke();
 
     ctx.fillStyle = '#2d1c12';
-    ctx.fillRect(0, FLOOR_Y + 3, WORLD_W, 2);
+    ctx.fillRect(0, floorY + 3, worldW, 2);
   }
 
   _drawUnderground(ctx, time) {
-    const soilGrad = ctx.createLinearGradient(0, FLOOR_Y + 4, 0, WORLD_H);
+    const worldW = this.worldW;
+    const worldH = this.worldH;
+    const floorY = this.floorY;
+    const soilDepth = worldH - floorY;
+
+    const soilGrad = ctx.createLinearGradient(0, floorY + 4, 0, worldH);
     soilGrad.addColorStop(0, '#734a2e');
     soilGrad.addColorStop(0.18, '#613c26');
     soilGrad.addColorStop(0.52, '#4a2f2a');
     soilGrad.addColorStop(0.82, '#35262e');
     soilGrad.addColorStop(1, '#231c29');
     ctx.fillStyle = soilGrad;
-    ctx.fillRect(0, FLOOR_Y + 4, WORLD_W, WORLD_H - FLOOR_Y - 4);
+    ctx.fillRect(0, floorY + 4, worldW, worldH - floorY - 4);
 
     // Stratum bands
+    const band1Y = floorY + soilDepth * 0.367;
     ctx.fillStyle = 'rgba(30, 20, 32, 0.22)';
     ctx.beginPath();
-    ctx.moveTo(0, 310);
-    for (let x = 0; x <= WORLD_W; x += 80) {
-      ctx.lineTo(x, 310 + Math.sin(x * 0.015) * 14);
+    ctx.moveTo(0, band1Y);
+    for (let x = 0; x <= worldW; x += 80) {
+      ctx.lineTo(x, band1Y + Math.sin(x * 0.015) * 14);
     }
-    ctx.lineTo(WORLD_W, WORLD_H);
-    ctx.lineTo(0, WORLD_H);
+    ctx.lineTo(worldW, worldH);
+    ctx.lineTo(0, worldH);
     ctx.closePath();
     ctx.fill();
 
+    const band2Y = floorY + soilDepth * 0.696;
     ctx.fillStyle = 'rgba(18, 14, 26, 0.28)';
     ctx.beginPath();
-    ctx.moveTo(0, 440);
-    for (let x = 0; x <= WORLD_W; x += 80) {
-      ctx.lineTo(x, 440 + Math.cos(x * 0.018) * 12);
+    ctx.moveTo(0, band2Y);
+    for (let x = 0; x <= worldW; x += 80) {
+      ctx.lineTo(x, band2Y + Math.cos(x * 0.018) * 12);
     }
-    ctx.lineTo(WORLD_W, WORLD_H);
-    ctx.lineTo(0, WORLD_H);
+    ctx.lineTo(worldW, worldH);
+    ctx.lineTo(0, worldH);
     ctx.closePath();
     ctx.fill();
 
@@ -476,15 +527,15 @@ export class AdventureRendererV3 {
     ctx.strokeStyle = '#8b5e3c';
     ctx.lineWidth = 2;
     ctx.lineCap = 'round';
-    for (const r of ROOTS) {
+    for (const r of this.roots) {
       ctx.beginPath();
-      ctx.moveTo(r.x, FLOOR_Y + 5);
-      ctx.quadraticCurveTo(r.x + r.bend, FLOOR_Y + 5 + r.len * 0.55, r.x + r.bend * 0.4, FLOOR_Y + 5 + r.len);
+      ctx.moveTo(r.x, floorY + 5);
+      ctx.quadraticCurveTo(r.x + r.bend, floorY + 5 + r.len * 0.55, r.x + r.bend * 0.4, floorY + 5 + r.len);
       ctx.stroke();
     }
 
     // Pebbles
-    for (const p of PEBBLES) {
+    for (const p of this.pebbles) {
       ctx.save();
       ctx.translate(p.x, p.y);
       ctx.rotate(p.rot);
@@ -497,7 +548,7 @@ export class AdventureRendererV3 {
 
     // Cute smiling pink earthworm
     const wx = 78;
-    const wy = 478;
+    const wy = worldH - 82;
     ctx.save();
     for (let i = 4; i >= 0; i--) {
       const segX = wx - i * 6.5;
@@ -622,9 +673,9 @@ export class AdventureRendererV3 {
       // Entry collar below toilet throat
       const p0 = pts[0];
       const p1 = pts[1];
-      if (Math.abs(p0.x - TOILET_CX) < 18 && p0.y <= FLOOR_Y + 16) {
+      if (Math.abs(p0.x - this.toiletCX) < 18 && p0.y <= this.floorY + 16) {
         const ang = Math.atan2(p1.y - p0.y, p1.x - p0.x);
-        this._drawFlangeRing(ctx, p0.x, FLOOR_Y + 8, ang, poly.radius + 9);
+        this._drawFlangeRing(ctx, p0.x, this.floorY + 8, ang, poly.radius + 9);
       }
 
       // Junction collar where secondary pipe meets another pipe
@@ -668,7 +719,7 @@ export class AdventureRendererV3 {
     ctx.restore();
 
     // Sortie des Égouts exit grate & progress ring
-    const exit = normalizeExit(level.exit);
+    const exit = normalizeExit(level.exit, this.worldW, this.worldH);
     const rawProg =
       fluid && typeof fluid.exitProgress === 'number'
         ? fluid.exitProgress
@@ -1248,9 +1299,15 @@ export class AdventureRendererV3 {
   }
 
   _drawToiletBack(ctx, phase, pointer, flushActive, handlePull, time) {
-    ctx.save();
+    const dx = this.toiletCX - 172;
+    const dy = this.floorY - 165;
+    const hp = this.handlePos;
 
-    // Tank (x: 74..122, y: 60..136)
+    ctx.save();
+    ctx.save();
+    ctx.translate(dx, dy);
+
+    // Tank (x: 74..122, y: 60..136 relative to landscape)
     drawRoundedRect(ctx, 74, 60, 48, 76, 8);
     const tankGrad = ctx.createLinearGradient(74, 60, 122, 136);
     tankGrad.addColorStop(0, '#ffffff');
@@ -1321,15 +1378,17 @@ export class AdventureRendererV3 {
     ctx.closePath();
     ctx.fill();
 
-    // Interactive chrome flush handle at HANDLE_POS
-    const hoverDist = pointer ? Math.hypot(pointer.x - HANDLE_POS.x, pointer.y - HANDLE_POS.y) : 999;
-    const isHovered = hoverDist <= 20;
+    ctx.restore();
+
+    // Interactive chrome flush handle at this.handlePos
+    const hoverDist = pointer ? Math.hypot(pointer.x - hp.x, pointer.y - hp.y) : 999;
+    const isHovered = hoverDist <= Math.max(20, hp.r || 18);
     const shouldGlow = phase === 'clog' || isHovered;
 
     if (shouldGlow) {
       const pulse = 0.55 + Math.sin(time * 7) * 0.35;
       ctx.beginPath();
-      ctx.arc(HANDLE_POS.x, HANDLE_POS.y, 17, 0, Math.PI * 2);
+      ctx.arc(hp.x, hp.y, 17, 0, Math.PI * 2);
       ctx.fillStyle = `rgba(250, 204, 21, ${0.32 * pulse})`;
       ctx.fill();
       ctx.lineWidth = 2;
@@ -1338,7 +1397,7 @@ export class AdventureRendererV3 {
     }
 
     ctx.save();
-    ctx.translate(HANDLE_POS.x, HANDLE_POS.y);
+    ctx.translate(hp.x, hp.y);
     ctx.rotate(-handlePull * 0.85);
     drawRoundedRect(ctx, -18, -3.5, 20, 7, 3);
     ctx.fillStyle = '#cbd5e1';
@@ -1362,7 +1421,11 @@ export class AdventureRendererV3 {
   }
 
   _drawToiletFrontRim(ctx) {
+    const dx = this.toiletCX - 172;
+    const dy = this.floorY - 165;
+
     ctx.save();
+    ctx.translate(dx, dy);
 
     ctx.strokeStyle = '#334155';
     ctx.lineWidth = 3;
@@ -1393,7 +1456,7 @@ export class AdventureRendererV3 {
   }
 
   _drawPhase2Poop(ctx, poop, time) {
-    const x = poop.x ?? TOILET_CX;
+    const x = poop.x ?? this.toiletCX;
     const y = poop.y ?? 100;
     const sc = poop.scale ?? 1;
     const squish = poop.squish ?? 0;
@@ -1459,7 +1522,7 @@ export class AdventureRendererV3 {
 
   _drawFlipLiquid(ctx, fluid) {
     const rawCtx = this.rawCtx;
-    rawCtx.clearRect(0, 0, WORLD_W, WORLD_H);
+    rawCtx.clearRect(0, 0, this.worldW, this.worldH);
 
     if (typeof fluid.renderTo === 'function') {
       fluid.renderTo(rawCtx);
@@ -1473,7 +1536,7 @@ export class AdventureRendererV3 {
     ctx.globalAlpha = 0.94;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(this.rawCanvas, 0, 0, WORLD_W, WORLD_H);
+    ctx.drawImage(this.rawCanvas, 0, 0, this.worldW, this.worldH);
     ctx.filter = 'none';
     ctx.restore();
     ctx.filter = 'none';
@@ -1540,7 +1603,7 @@ export class AdventureRendererV3 {
 
     const rawNodes = snake.nodes || [];
     const nodes = rawNodes.map(normalizePoint);
-    const fallbackHead = nodes[nodes.length - 1] || SNAKE_ANCHOR;
+    const fallbackHead = nodes[nodes.length - 1] || this.snakeAnchor;
     const headX =
       typeof snake.headX === 'number'
         ? snake.headX
@@ -1558,8 +1621,15 @@ export class AdventureRendererV3 {
     ctx.save();
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(REEL_POS.x - 2, REEL_POS.y - 10);
-    ctx.bezierCurveTo(222, 92, 186, 80, SNAKE_ANCHOR.x, SNAKE_ANCHOR.y);
+    ctx.moveTo(this.reelPos.x - 2, this.reelPos.y - 10);
+    ctx.bezierCurveTo(
+      this.reelPos.x - 6,
+      this.reelPos.y - 56,
+      this.snakeAnchor.x + 14,
+      this.snakeAnchor.y - 38,
+      this.snakeAnchor.x,
+      this.snakeAnchor.y
+    );
     ctx.strokeStyle = isDestop
       ? 'rgba(6, 78, 59, 0.9)'
       : isJet
